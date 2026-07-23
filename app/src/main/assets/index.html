@@ -639,6 +639,8 @@ function openEditor(n) {
       new Date(n.action.start) < new Date() ? 'block' : 'none';
     document.getElementById('ed-action-exec').style.display =
       n.actionStatus === 'proposed' ? '' : 'none';
+    // DISMISS stays visible after execute so user can cancel a scheduled reminder
+    document.getElementById('ed-action-dismiss').style.display = '';
   } else {
     box.style.display = 'none';
   }

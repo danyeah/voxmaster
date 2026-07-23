@@ -32,10 +32,36 @@ export type Analysis = z.infer<typeof AnalysisSchema>;
 
 export type AnalysisResult = Omit<Analysis, 'action'> & { action: Action | null };
 
-const ANALYSIS_PROMPT = (transcript: string, existingTopics: string[]) => {
+/** Wall-clock time in Europe/Rome with correct DST offset. */
+export function nowRome(): { isoLocal: string; offset: string; weekday: string } {
   const now = new Date();
-  const iso = now.toISOString().slice(0, 19);
-  const weekday = now.toLocaleDateString('en-US', { weekday: 'long' });
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Europe/Rome',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+    weekday: 'long',
+    timeZoneName: 'longOffset',
+  }).formatToParts(now);
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
+  // hourCycle h23 can emit "24" for midnight in some engines — normalize
+  const hour = get('hour') === '24' ? '00' : get('hour');
+  const isoLocal = `${get('year')}-${get('month')}-${get('day')}T${hour}:${get('minute')}:${get('second')}`;
+  // timeZoneName like "GMT+2" or "GMT+02:00" → "+02:00"
+  const raw = get('timeZoneName').replace(/^GMT/i, '') || '+00:00';
+  const m = raw.match(/^([+-])(\d{1,2})(?::?(\d{2}))?$/);
+  const offset = m
+    ? `${m[1]}${m[2].padStart(2, '0')}:${(m[3] ?? '00').padStart(2, '0')}`
+    : '+00:00';
+  return { isoLocal, offset, weekday: get('weekday') };
+}
+
+const ANALYSIS_PROMPT = (transcript: string, existingTopics: string[]) => {
+  const { isoLocal, offset, weekday } = nowRome();
   return `Below is the transcript of a voice note. Analyze it and respond ONLY with a JSON object, no prose, no markdown:
 {
   "summary": "1-2 sentences, SAME language as transcript",
@@ -49,12 +75,12 @@ const ANALYSIS_PROMPT = (transcript: string, existingTopics: string[]) => {
   "action": null OR (ONLY when intent is create_event or set_reminder AND the note contains a resolvable date/time) {
     "type": "create_event | set_reminder",
     "title": "short imperative title for the calendar/reminder",
-    "start": "ISO 8601 with +02:00 offset, resolved from the note",
+    "start": "ISO 8601 with ${offset} offset, resolved from the note",
     "end": "ISO 8601 or null (events without explicit end: start + 1 hour)"
   }
 }
 
-Current datetime: ${iso} (${weekday}), timezone Europe/Rome (+02:00).
+Current datetime: ${isoLocal} (${weekday}), timezone Europe/Rome (${offset}).
 Resolve relative expressions against it: "domani alle 15" -> tomorrow 15:00, "venerdì" -> the NEXT Friday, "tra due ore" -> now + 2h.
 If no concrete date/time can be resolved, "action" MUST be null — never guess.
 
@@ -95,7 +121,7 @@ function extractJson(content: string): string {
 
 /** Re-runs summary + action extraction for a hand-edited transcript (tags/topic untouched). */
 export async function reanalyzeText(transcript: string): Promise<{ summary: string; action: Action | null }> {
-  const now = new Date();
+  const { isoLocal, offset } = nowRome();
   const res = await fetch(`${config.LLM_URL}/v1/chat/completions`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -104,8 +130,8 @@ export async function reanalyzeText(transcript: string): Promise<{ summary: stri
         role: 'user',
         content: `Below is the transcript of a voice note. Respond ONLY with a JSON object, no prose, no markdown:
 {"summary": "1-2 sentences, SAME language as transcript",
- "action": null OR (only if the note asks to schedule/remember something WITH a resolvable date/time) {"type": "create_event | set_reminder", "title": "...", "start": "ISO 8601 +02:00", "end": "ISO 8601 or null"}}
-Current datetime: ${now.toISOString().slice(0, 19)}, timezone Europe/Rome (+02:00). Never guess unresolvable dates: use null.
+ "action": null OR (only if the note asks to schedule/remember something WITH a resolvable date/time) {"type": "create_event | set_reminder", "title": "...", "start": "ISO 8601 ${offset}", "end": "ISO 8601 or null"}}
+Current datetime: ${isoLocal}, timezone Europe/Rome (${offset}). Never guess unresolvable dates: use null.
 
 Transcript:
 ${transcript}`,

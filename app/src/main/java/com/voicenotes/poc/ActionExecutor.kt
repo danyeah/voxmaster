@@ -8,7 +8,10 @@ import android.content.Context
 import android.content.Intent
 import android.provider.CalendarContract
 import org.json.JSONObject
+import java.time.Instant
+import java.time.LocalDateTime
 import java.time.OffsetDateTime
+import java.time.ZoneId
 import java.util.TimeZone
 
 object ActionExecutor {
@@ -17,11 +20,11 @@ object ActionExecutor {
     fun execute(context: Context, note: JSONObject): Result<String> = runCatching {
         val action = note.getJSONObject("action")
         val title = action.optString("title").ifBlank { note.optString("title") }
-        val startMs = OffsetDateTime.parse(action.getString("start")).toInstant().toEpochMilli()
+        val startMs = parseStartMs(action.getString("start"))
         when (action.getString("type")) {
             "create_event" -> {
                 val endMs = action.optString("end").takeIf { it.isNotBlank() && it != "null" }
-                    ?.let { OffsetDateTime.parse(it).toInstant().toEpochMilli() }
+                    ?.let { parseStartMs(it) }
                     ?: (startMs + 3_600_000)
                 insertEvent(context, title, startMs, endMs)
                 "📅 Event: $title"
@@ -32,6 +35,29 @@ object ActionExecutor {
             }
             else -> throw IllegalArgumentException("Unknown action type")
         }
+    }
+
+    /**
+     * Parses ISO datetimes the sanitizer may accept via Date.parse:
+     * offset/Z first, then Instant, then offset-less LocalDateTime in system zone.
+     */
+    fun parseStartMs(raw: String): Long {
+        val s = raw.trim()
+        runCatching { return OffsetDateTime.parse(s).toInstant().toEpochMilli() }
+        runCatching { return Instant.parse(s).toEpochMilli() }
+        runCatching {
+            return LocalDateTime.parse(s)
+                .atZone(ZoneId.systemDefault())
+                .toInstant()
+                .toEpochMilli()
+        }
+        // Last resort: tolerate space separator / trailing Z quirks via epoch ms from JS-like parse
+        val viaUtil = runCatching {
+            // e.g. "2026-07-23T16:45:00" already tried; try with Z
+            Instant.parse(if (s.endsWith("Z")) s else "${s}Z").toEpochMilli()
+        }.getOrNull()
+        if (viaUtil != null) return viaUtil
+        error("Unparseable datetime: $raw")
     }
 
     private fun insertEvent(context: Context, title: String, startMs: Long, endMs: Long) {
@@ -86,6 +112,14 @@ object ActionExecutor {
         ReminderStore.add(context, noteId, title, atMs)
     }
 
+    /** Cancels AlarmManager + ReminderStore entry for a note (no-op if none scheduled). */
+    fun cancelReminder(context: Context, noteId: String) {
+        val title = ReminderStore.titleOf(context, noteId) ?: ""
+        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        am.cancel(reminderIntent(context, noteId, title))
+        ReminderStore.remove(context, noteId)
+    }
+
     private fun reminderIntent(context: Context, noteId: String, title: String): PendingIntent =
         PendingIntent.getBroadcast(
             context, noteId.hashCode(),
@@ -107,6 +141,12 @@ object ReminderStore {
 
     fun remove(context: Context, noteId: String) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(noteId).apply()
+    }
+
+    fun titleOf(context: Context, noteId: String): String? {
+        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(noteId, null)
+            ?: return null
+        return runCatching { JSONObject(raw).getString("title") }.getOrNull()
     }
 
     fun rescheduleAll(context: Context) {

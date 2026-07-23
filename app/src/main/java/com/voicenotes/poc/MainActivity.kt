@@ -124,10 +124,14 @@ class MainActivity : AppCompatActivity() {
                 val result = withContext(Dispatchers.IO) { ActionExecutor.execute(this@MainActivity, note) }
                 result.fold(
                     onSuccess = { desc ->
-                        withContext(Dispatchers.IO) {
+                        val patch = withContext(Dispatchers.IO) {
                             engine.updateNote(id, org.json.JSONObject().put("action_status", "executed"))
                         }
-                        pushNotes(); toast("✅ $desc")
+                        pushNotes()
+                        patch.fold(
+                            onSuccess = { toast("✅ $desc") },
+                            onFailure = { toast("⚠ $desc — sync failed: ${it.message}") }
+                        )
                     },
                     onFailure = { toast("❌ ${it.message}") }
                 )
@@ -137,10 +141,16 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun dismissAction(id: String) {
             lifecycleScope.launch {
-                withContext(Dispatchers.IO) {
+                // Always try cancel — no-op if no AlarmManager/ReminderStore entry
+                ActionExecutor.cancelReminder(this@MainActivity, id)
+                val patch = withContext(Dispatchers.IO) {
                     engine.updateNote(id, org.json.JSONObject().put("action_status", "dismissed"))
                 }
                 pushNotes()
+                patch.fold(
+                    onSuccess = { toast("Action dismissed") },
+                    onFailure = { toast("❌ ${it.message}") }
+                )
             }
         }
     }

@@ -82,10 +82,11 @@ app.get('/notes', async (req, res) => {
     const { topic, tag, q } = req.query as { topic?: string; tag?: string; q?: string };
     let sql = `SELECT n.* FROM notes n JOIN topics t ON t.id = n.topic_id WHERE 1=1`;
     const params: string[] = [];
-    if (req.query.pending_reminders === '1') {
+    const pendingReminders = req.query.pending_reminders === '1';
+    if (pendingReminders) {
+      // Type/status in SQL; start compared in JS (ISO vs datetime() string-compare is wrong)
       sql += ` AND n.action_status = 'executed'
-               AND json_extract(n.action, '$.type') = 'set_reminder'
-               AND json_extract(n.action, '$.start') > datetime('now', 'localtime')`;
+               AND json_extract(n.action, '$.type') = 'set_reminder'`;
     }
     if (topic) { sql += ` AND t.name = ? COLLATE NOCASE`; params.push(topic); }
     if (tag) {
@@ -93,6 +94,20 @@ app.get('/notes', async (req, res) => {
       params.push(tag);
     }
     let rows = db.prepare(sql + ` ORDER BY n.created_at DESC LIMIT 200`).all(...params) as NoteRow[];
+
+    if (pendingReminders) {
+      const now = Date.now();
+      rows = rows.filter((r) => {
+        if (!r.action) return false;
+        try {
+          const start = (JSON.parse(r.action) as { start?: string }).start;
+          const ms = start ? Date.parse(start) : NaN;
+          return !Number.isNaN(ms) && ms > now;
+        } catch {
+          return false;
+        }
+      });
+    }
 
     if (q) {
       const [qEmbedding] = await embed([q]);
