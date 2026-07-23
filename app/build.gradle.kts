@@ -33,11 +33,6 @@ android {
     buildFeatures {
         viewBinding = true
     }
-
-    // MediaPipe models can be large — no compression
-    aaptOptions {
-        noCompress += listOf("bin", "tflite", "task")
-    }
 }
 
 dependencies {
@@ -45,6 +40,5 @@ dependencies {
     implementation(libs.androidx.appcompat)
     implementation(libs.material)
     implementation(libs.androidx.activity.ktx)
-    implementation(libs.mediapipe.tasks.genai)
     implementation(libs.kotlinx.coroutines.android)
 }

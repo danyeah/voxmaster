@@ -1,15 +1,22 @@
 package com.voicenotes.poc
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.pm.PackageManager
 import android.os.Bundle
-import android.view.MotionEvent
+import android.webkit.JavascriptInterface
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.voicenotes.poc.databinding.ActivityMainBinding
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -18,15 +25,20 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
     private lateinit var recorder: AudioRecorder
-    private lateinit var gemma: GemmaEngine
+    private lateinit var engine: RemoteEngine
 
+    private var serverReady = false
+    private var autoTranscribe = true
+    private var isRecording = false
     private var currentPcmFile: File? = null
-    private var isModelReady = false
+    private var recordStartMs = 0L
+    private var levelJob: Job? = null
+    private var processingJob: Job? = null
 
     private val requestPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) initModel() else status("⛔ Mic permission denied")
+        if (!granted) toast("⛔ Mic permission denied")
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -35,118 +47,175 @@ class MainActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         recorder = AudioRecorder(this)
-        gemma = GemmaEngine(this)
+        engine = RemoteEngine()
 
-        setupRecordButton()
-        checkPermissionAndInit()
-    }
+        setupWebView()
 
-    private fun checkPermissionAndInit() {
-        when {
-            ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
-                    == PackageManager.PERMISSION_GRANTED -> initModel()
-            else -> requestPermission.launch(Manifest.permission.RECORD_AUDIO)
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermission.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
 
-    private fun initModel() {
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun setupWebView() {
+        binding.webView.settings.javaScriptEnabled = true
+        binding.webView.addJavascriptInterface(NativeBridge(), "VoxNative")
+        binding.webView.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView?, url: String?) {
+                pushNotes()
+                checkServers()
+            }
+        }
+        binding.webView.loadUrl("file:///android_asset/index.html")
+    }
+
+    inner class NativeBridge {
+        @JavascriptInterface
+        fun toggleRecord() {
+            runOnUiThread { if (isRecording) stopAndProcess() else startRecording() }
+        }
+
+        @JavascriptInterface
+        fun setAutoTranscribe(on: Boolean) {
+            autoTranscribe = on
+        }
+
+        @JavascriptInterface
+        fun updateNote(id: String, json: String) {
+            lifecycleScope.launch {
+                js("uiBusy(true)")
+                val result = withContext(Dispatchers.IO) {
+                    runCatching { org.json.JSONObject(json) }.mapCatching { body ->
+                        engine.updateNote(id, body).getOrThrow()
+                    }
+                }
+                js("uiBusy(false)")
+                result.fold(
+                    onSuccess = { pushNotes(); toast("✅ Note updated") },
+                    onFailure = { toast("❌ ${it.message}") }
+                )
+            }
+        }
+
+        @JavascriptInterface
+        fun deleteNote(id: String) {
+            lifecycleScope.launch {
+                val result = withContext(Dispatchers.IO) { engine.deleteNote(id) }
+                result.fold(
+                    onSuccess = { pushNotes(); toast("🗑 Note deleted") },
+                    onFailure = { toast("❌ ${it.message}") }
+                )
+            }
+        }
+    }
+
+    private fun js(call: String) {
+        binding.webView.post { binding.webView.evaluateJavascript(call, null) }
+    }
+
+    private fun checkServers() {
         lifecycleScope.launch {
-            modelStatus("⏳ Loading Gemma E2B...")
-            val result = withContext(Dispatchers.IO) { gemma.load() }
+            val result = withContext(Dispatchers.IO) { engine.checkServers() }
             result.fold(
-                onSuccess = {
-                    isModelReady = true
-                    modelStatus("✅ Model ready — ${gemma.modelFile.length() / 1_000_000}MB")
-                    binding.btnRecord.isEnabled = true
+                onSuccess = { modelName ->
+                    serverReady = true
+                    js("uiServerReady(true)")
+                    toast("✅ dab0x1 ready — $modelName")
                 },
                 onFailure = {
-                    modelStatus("❌ ${it.message}\n\nPlace model at:\n${gemma.modelFile.absolutePath}")
+                    serverReady = false
+                    js("uiServerReady(false)")
+                    toast("❌ Server: ${it.message}")
                 }
             )
-        }
-    }
-
-    private fun setupRecordButton() {
-        binding.btnRecord.setOnTouchListener { _, event ->
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    if (isModelReady) startRecording()
-                    true
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (isModelReady) stopAndProcess()
-                    true
-                }
-                else -> false
-            }
         }
     }
 
     private fun startRecording() {
-        binding.tvTranscript.text = ""
-        binding.tvJson.text = ""
-        status("🔴 Recording...")
-        binding.tvLatency.text = ""
-        currentPcmFile = recorder.startRecording()
+        if (!recorder.hasPermission) {
+            requestPermission.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        currentPcmFile = recorder.startRecording() ?: return
+        isRecording = true
+        recordStartMs = System.currentTimeMillis()
+        js("uiStartRec()")
+
+        levelJob = lifecycleScope.launch {
+            while (isActive) {
+                js("uiLevel(${recorder.peakLevel})")
+                delay(70)
+            }
+        }
     }
 
     private fun stopAndProcess() {
+        isRecording = false
+        levelJob?.cancel()
         recorder.stopRecording()
+        js("uiStopRec()")
+
         val pcm = currentPcmFile ?: return
-        status("⏳ Processing...")
-        binding.btnRecord.isEnabled = false
+        val durationSec = (System.currentTimeMillis() - recordStartMs) / 1000
+        if (durationSec < 1) {
+            pcm.delete()
+            return
+        }
+        if (!autoTranscribe) {
+            pcm.delete()
+            toast("Auto-transcribe OFF — recording discarded")
+            return
+        }
+        if (!serverReady) {
+            pcm.delete()
+            toast("❌ Server unreachable — note lost")
+            checkServers()
+            return
+        }
 
-        lifecycleScope.launch {
+        js("uiProcessing(true)")
+        processingJob = lifecycleScope.launch {
             val wavFile = withContext(Dispatchers.IO) { recorder.pcmToWav(pcm) }
-
-            var tokenCount = 0
             val result = withContext(Dispatchers.IO) {
-                gemma.processAudio(wavFile) { token ->
-                    tokenCount++
-                    // Update transcript progressively on main thread
-                    launch(Dispatchers.Main) {
-                        binding.tvTranscript.append(token)
-                    }
-                }
+                engine.uploadNote(wavFile, durationSec, android.os.Build.MODEL)
             }
-
             wavFile.delete()
-            binding.btnRecord.isEnabled = true
 
             result.fold(
                 onSuccess = { note ->
-                    binding.tvTranscript.text = note.transcript.ifEmpty { "(empty transcript)" }
-                    binding.tvJson.text = formatResult(note)
-                    status("✅ Done — intent: ${note.intent}")
-                    binding.tvLatency.text = "⏱ ${note.latencyMs}ms | ~${tokenCount} tokens"
+                    pushNotes()
+                    toast("✅ ${note.optString("intent")} → @${note.optString("topic")}")
                 },
                 onFailure = {
-                    status("❌ Error: ${it.message}")
+                    js("uiProcessing(false)")
+                    toast("❌ ${it.message}")
                 }
             )
         }
     }
 
-    private fun formatResult(note: NoteResult) = buildString {
-        appendLine("SUMMARY: ${note.summary}")
-        appendLine("TAGS: ${note.tags.joinToString(", ")}")
-        appendLine("TOPICS: ${note.topics.joinToString(", ")}")
-        appendLine("INTENT: ${note.intent}")
-        appendLine()
-        appendLine("--- raw JSON ---")
-        append(note.rawJson)
+    /** Notes live server-side now — fetch notes + topics and hand them to the UI. */
+    private fun pushNotes() {
+        lifecycleScope.launch {
+            val notes = withContext(Dispatchers.IO) { engine.fetchNotes() }
+            notes.fold(
+                onSuccess = { js("uiNotes($it)") },
+                onFailure = { toast("⚠ Notes: ${it.message}") }
+            )
+            withContext(Dispatchers.IO) { engine.fetchTopics() }
+                .onSuccess { js("uiTopics($it)") }
+        }
     }
 
-    private fun status(msg: String) {
-        binding.tvStatus.text = msg
-    }
-
-    private fun modelStatus(msg: String) {
-        binding.tvModelStatus.text = msg
+    private fun toast(msg: String) {
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        gemma.unload()
+        engine.cancel()
+        if (isRecording) recorder.stopRecording()
     }
 }

@@ -1,0 +1,667 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>VoxMaster</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;700&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body { background: #16181b; -webkit-font-smoothing: antialiased; font-family: -apple-system, system-ui, sans-serif; }
+
+  .screen {
+    min-height: 100vh;
+    display: flex; flex-direction: column;
+    background: #16181b;
+    overflow-x: hidden;
+  }
+
+  .brushed-strong {
+    background:
+      repeating-linear-gradient(90deg,
+        rgba(255,255,255,0.18) 0px, rgba(255,255,255,0.18) 1px,
+        rgba(0,0,0,0.10) 1px, rgba(0,0,0,0.10) 2px),
+      linear-gradient(180deg, #d6d9dc 0%, #b6babf 50%, #9ea2a7 100%);
+    background-blend-mode: overlay, normal;
+  }
+  .brushed-dark {
+    background:
+      repeating-linear-gradient(90deg,
+        rgba(255,255,255,0.07) 0px, rgba(255,255,255,0.07) 1px,
+        rgba(0,0,0,0.15) 1px, rgba(0,0,0,0.15) 2px),
+      linear-gradient(180deg, #4a4e53 0%, #2f3236 60%, #1f2226 100%);
+    background-blend-mode: overlay, normal;
+  }
+
+  /* ─── TOP PANEL ─── */
+  .top-panel {
+    height: 100vh; flex-shrink: 0;
+    padding: calc(24px + env(safe-area-inset-top)) 18px 24px;
+    box-shadow: inset 0 -2px 0 rgba(0,0,0,0.2), 0 2px 0 rgba(255,255,255,0.4);
+    position: relative; z-index: 5;
+    display: flex; flex-direction: column;
+  }
+  .top-panel::before {
+    content: ''; position: absolute; inset: 0; pointer-events: none;
+    background: radial-gradient(ellipse at 30% 0%, rgba(255,255,255,0.4) 0%, transparent 55%);
+  }
+  .center-col {
+    flex: 1; display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    gap: 28px; position: relative; z-index: 1;
+  }
+
+  /* brand + leds */
+  .brand-row { display:flex; align-items:center; justify-content:space-between; margin-bottom:6px; position:relative; }
+  .brand-plate { display:flex; align-items:center; gap:8px; padding:5px 11px; border-radius:5px;
+    background: linear-gradient(180deg, #2a2c2e 0%, #14161a 100%);
+    box-shadow: inset 0 1px 2px rgba(0,0,0,0.7), 0 1px 0 rgba(255,255,255,0.5);
+    border: 1px solid #0a0c0e; }
+  .brand-dot { width:12px; height:12px; border-radius:50%;
+    background: conic-gradient(from 220deg,#6e7378,#f5f7fa,#b8bcc1,#f8fafc,#9aa0a6,#e5e8ec,#6e7378);
+    box-shadow: inset 0 -1px 1px rgba(0,0,0,0.4), inset 0 1px 1px rgba(255,255,255,0.6); }
+  .brand-name { font-family:'Inter',sans-serif; font-size:12px; font-weight:800; letter-spacing:2px; color:#d8dade; text-shadow:0 1px 0 rgba(0,0,0,0.6); }
+  .brand-meta { font-family:'JetBrains Mono',monospace; font-size:8px; color:#9a9ea3; letter-spacing:1.5px; font-weight:700; border-left:1px solid #3a3e43; padding-left:8px; }
+  .leds { display:flex; gap:14px; align-items:center; }
+  .led-pill { display:flex; align-items:center; gap:6px; }
+  .led { width:10px; height:10px; border-radius:50%; background:#1a1c1e;
+    box-shadow: inset 0 1px 2px rgba(0,0,0,0.7), 0 0 0 1px rgba(0,0,0,0.3); transition:all 0.15s; }
+  .led.green { background:#0f3b1d; }
+  .led.amber { background:#5a3f0a; }
+  .led.red.on { background:#ff4030; box-shadow: 0 0 8px 2px rgba(255,64,48,0.9), inset 0 0 2px rgba(255,255,255,0.7); }
+  .led.green.on { background:#3fdf6a; box-shadow: 0 0 7px 2px rgba(63,223,106,0.85), inset 0 0 2px rgba(255,255,255,0.7); }
+  .led.amber.on { background:#ffc23a; box-shadow: 0 0 7px 2px rgba(255,194,58,0.8), inset 0 0 2px rgba(255,255,255,0.7); }
+  .led.amber.busy { animation: led-blink 0.6s infinite alternate; }
+  @keyframes led-blink {
+    from { background:#ffc23a; box-shadow: 0 0 7px 2px rgba(255,194,58,0.8), inset 0 0 2px rgba(255,255,255,0.7); }
+    to   { background:#5a3f0a; box-shadow: inset 0 1px 2px rgba(0,0,0,0.7); }
+  }
+  .led-label { font-family:'JetBrains Mono',monospace; font-size:9px; letter-spacing:1.4px; color:#2a2e33; text-transform:uppercase; font-weight:700; text-shadow:0 1px 0 rgba(255,255,255,0.55); }
+
+  /* LCD */
+  .lcd { padding:14px 28px; border-radius:8px;
+    background: linear-gradient(180deg, #2a2e1f 0%, #1a1e12 100%);
+    box-shadow: inset 0 2px 6px rgba(0,0,0,0.85), 0 1px 0 rgba(255,255,255,0.45);
+    border: 1px solid #0a0c08;
+    position:relative; min-width:220px; text-align:center; }
+  .lcd .ghost { position:absolute; inset:14px 28px;
+    font-family:'Share Tech Mono',monospace; font-size:36px; color:rgba(220,255,140,0.05); letter-spacing:3px; pointer-events:none; }
+  .lcd .val { font-family:'Share Tech Mono',monospace; font-size:36px; color:#9ab048; letter-spacing:3px;
+    text-shadow:0 0 4px rgba(154,176,72,0.5); position:relative; transition:color 0.2s, text-shadow 0.2s; }
+  .lcd.rec .val { color:#d4ff5a; text-shadow:0 0 6px rgba(180,255,80,0.7), 0 0 2px rgba(180,255,80,0.5); }
+  .lcd .cs { font-size:24px; opacity:0.75; }
+
+  /* ─── KNOB ─── */
+  .knob-wrap { position:relative; width:200px; height:200px;
+    display:flex; align-items:center; justify-content:center; }
+  .knob-bezel { position:absolute; width:200px; height:200px; border-radius:50%;
+    background: conic-gradient(from 0deg,
+      #6a6e73 0deg, #d8dade 45deg, #8b8f94 90deg, #f0f2f5 135deg,
+      #777b80 180deg, #d8dade 225deg, #6a6e73 270deg, #e8eaed 315deg, #6a6e73 360deg);
+    box-shadow: inset 0 2px 4px rgba(255,255,255,0.6), inset 0 -2px 4px rgba(0,0,0,0.45), 0 4px 12px rgba(0,0,0,0.3); }
+  .knob-well { position:absolute; width:188px; height:188px; border-radius:50%;
+    background:transparent; box-shadow: inset 0 3px 7px rgba(0,0,0,0.35); }
+  .knob { position:relative; width:180px; height:180px; border-radius:50%;
+    border:none; cursor:pointer; padding:0;
+    background: transparent;
+    transition: all 0.25s ease;
+    display:flex; align-items:center; justify-content:center; }
+  .knob.rec {
+    background: radial-gradient(circle at 35% 30%,
+      rgba(255,122,106,0.75) 0%, rgba(217,46,29,0.70) 45%, rgba(138,26,16,0.80) 100%);
+    box-shadow: 0 0 50px rgba(255,80,60,0.70);
+    transform: translateY(2px);
+  }
+  .knob-cap { position:absolute; width:58%; height:58%; border-radius:50%;
+    background: transparent;
+    display:flex; align-items:center; justify-content:center; color:#3a3e43; }
+  .knob.rec .knob-cap {
+    background: transparent;
+    color:#fff;
+  }
+  .knob-sheen { position:absolute; top:8%; left:20%; width:60%; height:18%; border-radius:50%; pointer-events:none;
+    background: radial-gradient(ellipse, rgba(255,255,255,0.5) 0%, transparent 70%); }
+  .stop-square { width:34%; height:34%; border-radius:6px;
+    background: linear-gradient(180deg, #fff 0%, #ffd9d2 100%);
+    box-shadow: inset 0 -2px 4px rgba(180,30,20,0.4), 0 0 12px rgba(255,255,255,0.5); }
+
+  /* ─── HORIZONTAL VU METER ─── */
+  .vu-wrap { display:flex; flex-direction:column; align-items:center; gap:5px; }
+  .vu-meter { width:280px; padding:8px 10px; border-radius:6px;
+    background: linear-gradient(180deg, #141618 0%, #0a0c0e 100%);
+    box-shadow: inset 0 2px 5px rgba(0,0,0,0.9), 0 1px 0 rgba(255,255,255,0.5);
+    border:1px solid #0a0c0e;
+    display:flex; gap:3px; align-items:center; }
+  .vu-led { flex:1; height:16px; border-radius:2px;
+    background:#1f2123;
+    box-shadow: inset 0 1px 1.5px rgba(0,0,0,0.7); transition: background 60ms linear, box-shadow 60ms linear; }
+  .vu-led.on-g { background:#3fdf6a; box-shadow: 0 0 6px 1px rgba(63,223,106,0.85), inset 0 0 2px rgba(255,255,255,0.6); }
+  .vu-led.on-a { background:#ffc23a; box-shadow: 0 0 6px 1px rgba(255,194,58,0.85), inset 0 0 2px rgba(255,255,255,0.6); }
+  .vu-led.on-r { background:#ff4030; box-shadow: 0 0 7px 2px rgba(255,64,48,0.9), inset 0 0 2px rgba(255,255,255,0.6); }
+  .vu-scale { display:flex; justify-content:space-between; width:280px;
+    font-family:'JetBrains Mono',monospace; font-size:8px; color:#2a2e33; letter-spacing:1px; font-weight:700;
+    text-shadow: 0 1px 0 rgba(255,255,255,0.5); }
+  .vu-scale span { opacity: 0.7; }
+  .vu-scale .hot { color: #8a1a10; opacity: 0.9; }
+
+  /* toggles */
+  .toggle-row { display:flex; gap:28px; align-items:center; }
+  .toggle-stack { display:flex; flex-direction:column; align-items:center; gap:6px; }
+  .toggle { width:56px; height:26px; border-radius:13px; border:none; cursor:pointer; padding:2px;
+    background: linear-gradient(180deg, #4a4e53 0%, #7a7e83 50%, #4a4e53 100%);
+    box-shadow: inset 0 2px 4px rgba(0,0,0,0.6), 0 1px 0 rgba(255,255,255,0.5);
+    position:relative; transition: background 0.2s; }
+  .toggle.on { background: linear-gradient(180deg, #1a3a52 0%, #2d6694 50%, #1a3a52 100%); }
+  .toggle .nub { position:absolute; top:2px; left:2px; width:22px; height:22px; border-radius:50%;
+    background: conic-gradient(from 220deg,#6e7378,#f5f7fa,#b8bcc1,#f8fafc,#9aa0a6,#e5e8ec,#6e7378);
+    box-shadow: inset 0 1px 2px rgba(255,255,255,0.7), inset 0 -1px 2px rgba(0,0,0,0.35), 0 1px 3px rgba(0,0,0,0.5);
+    transition: transform 0.2s ease; }
+  .toggle.on .nub { transform: translateX(30px); }
+  .toggle-label { font-family:'JetBrains Mono',monospace; font-size:9px; letter-spacing:1.4px; color:#2a2e33; font-weight:700; text-transform:uppercase; text-shadow:0 1px 0 rgba(255,255,255,0.5); }
+
+  /* scroll hint */
+  .scroll-hint { text-align:center; font-family:'JetBrains Mono',monospace; font-size:9px;
+    letter-spacing:3px; color:#2a2e33; font-weight:700;
+    text-shadow:0 1px 0 rgba(255,255,255,0.55); opacity:0.65; }
+
+  /* ─── SEAM ─── */
+  .seam { height:8px; flex-shrink:0;
+    background: linear-gradient(180deg,
+      rgba(0,0,0,0.5) 0%, rgba(0,0,0,0.15) 35%, rgba(0,0,0,0.05) 50%, rgba(255,255,255,0.3) 100%);
+    box-shadow: inset 0 1px 2px rgba(0,0,0,0.5);
+    position:relative; }
+  .screw { position:absolute; top:50%; transform:translateY(-50%);
+    width:10px; height:10px; border-radius:50%;
+    background: radial-gradient(circle at 30% 30%, #c0c4c9, #4a4e53 80%);
+    box-shadow: inset 0 -1px 1px rgba(0,0,0,0.5), 0 1px 1px rgba(255,255,255,0.3); }
+  .screw::after { content:''; position:absolute; inset:0;
+    background: linear-gradient(135deg, transparent 45%, #1a1c1e 45% 55%, transparent 55%); }
+  .screw.l { left:10px; } .screw.r { right:10px; }
+
+  /* ─── NOTES ─── */
+  .notes { flex-shrink:0; padding:22px 16px calc(40px + env(safe-area-inset-bottom)); position:relative;
+    min-height:40vh; }
+  .notes::before { content:''; position:absolute; inset:0; pointer-events:none;
+    background: radial-gradient(ellipse at 50% 0%, rgba(255,255,255,0.12) 0%, transparent 40%); }
+
+  .steel-plate {
+    display:flex; align-items:center; justify-content:space-between;
+    padding:9px 14px; border-radius:5px; margin-bottom:16px;
+    background: linear-gradient(180deg, #8a8e93 0%, #5a5e63 50%, #3a3e43 100%);
+    box-shadow:
+      inset 0 1px 0 rgba(255,255,255,0.4),
+      inset 0 -1px 1px rgba(0,0,0,0.4),
+      0 2px 4px rgba(0,0,0,0.35);
+    position:relative;
+  }
+  .steel-plate .title {
+    font-family:'Inter',sans-serif; font-size:12px; font-weight:800;
+    letter-spacing:2.5px; color:#1a1c1e; text-transform:uppercase;
+    text-shadow: 0 1px 0 rgba(255,255,255,0.25);
+  }
+  .steel-plate .count {
+    font-family:'JetBrains Mono',monospace; font-size:10px;
+    color:#1a1c1e; font-weight:700; letter-spacing:1px;
+  }
+
+  .note-card { display:block; width:100%; text-align:left;
+    border:none; padding:0; cursor:pointer; background:transparent;
+    margin-bottom:12px; transition:transform 0.15s; }
+  .note-card:active { transform: translateY(1px); }
+  .note-card .paper {
+    background:
+      repeating-linear-gradient(90deg,
+        rgba(255,255,255,0.04) 0px, rgba(255,255,255,0.04) 1px,
+        rgba(0,0,0,0.08) 1px, rgba(0,0,0,0.08) 2px),
+      linear-gradient(180deg, #3a3e43 0%, #2a2d30 100%);
+    background-blend-mode: overlay, normal;
+    border-radius: 8px; padding: 14px 16px 12px;
+    position: relative;
+    box-shadow:
+      inset 0 1px 0 rgba(255,255,255,0.12),
+      inset 0 -1px 0 rgba(0,0,0,0.3),
+      0 2px 3px rgba(0,0,0,0.3),
+      0 6px 12px rgba(0,0,0,0.35);
+    border: 0.5px solid rgba(0,0,0,0.4);
+  }
+  .note-card .paper::before {
+    content:''; position:absolute; top:10px; right:12px;
+    width:8px; height:8px; border-radius:50%;
+    background: radial-gradient(circle at 30% 30%, #c0c4c9, #4a4e53 80%);
+    box-shadow: inset 0 -1px 1px rgba(0,0,0,0.5), 0 1px 1px rgba(255,255,255,0.15);
+  }
+  .note-card .paper::after {
+    content:''; position:absolute; top:10px; right:12px;
+    width:8px; height:8px;
+    background: linear-gradient(135deg, transparent 45%, #1a1c1e 45% 55%, transparent 55%);
+  }
+
+  .note-meta { display:flex; align-items:baseline; gap:8px; margin-bottom:5px; }
+  .note-num { font-family:'JetBrains Mono',monospace; font-size:9px;
+    color:#8a8e93; font-weight:700; letter-spacing:1.2px; }
+  .note-date { font-family:'JetBrains Mono',monospace; font-size:9px;
+    color:#6a6e73; letter-spacing:1px; }
+  .note-topic { font-family:'JetBrains Mono',monospace; font-size:9px;
+    color:#9ab048; letter-spacing:1px; font-weight:700; }
+  .note-topic.review { color:#ffc23a; }
+  .note-title {
+    margin: 0 0 6px;
+    font-family: 'Inter', system-ui, sans-serif;
+    font-size: 14px; font-weight: 700;
+    color: #e4e6e8; letter-spacing: -0.1px; line-height: 1.25;
+    padding-right: 24px;
+  }
+  .note-text {
+    margin: 0 0 10px;
+    font-family: 'Inter', system-ui, sans-serif;
+    font-size: 13px; line-height: 1.5; color: #b0b4b9;
+    text-wrap: pretty;
+  }
+  .note-tags { display:flex; flex-wrap:wrap; gap:5px; }
+  .tag {
+    font-family:'JetBrains Mono',monospace; font-size:9.5px;
+    padding: 3px 8px; border-radius: 3px;
+    background: linear-gradient(180deg, #5a5e63 0%, #3a3e43 100%);
+    color: #d8dade; font-weight: 700;
+    box-shadow:
+      inset 0 1px 0 rgba(255,255,255,0.15),
+      inset 0 -1px 0 rgba(0,0,0,0.35),
+      0 1px 1px rgba(0,0,0,0.3);
+    letter-spacing: 0.4px; text-transform: lowercase;
+    border: 0.5px solid rgba(0,0,0,0.4);
+  }
+  .footer-engraved {
+    text-align:center; margin-top:22px;
+    font-family:'JetBrains Mono',monospace; font-size:9px;
+    color:#4a4e53; letter-spacing:3px; font-weight:700;
+  }
+
+  /* ─── NOTE EDITOR (service hatch) ─── */
+  .editor-overlay { position:fixed; inset:0; background:rgba(0,0,0,0.55); z-index:100;
+    display:none; align-items:flex-end; }
+  .editor-overlay.on { display:flex; }
+  .editor { width:100%; max-height:88vh; overflow-y:auto;
+    padding:18px 16px calc(28px + env(safe-area-inset-bottom));
+    border-radius:16px 16px 0 0;
+    box-shadow: 0 -10px 40px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,255,255,0.12); }
+  .ed-label { display:block; font-family:'JetBrains Mono',monospace; font-size:9px;
+    letter-spacing:1.5px; color:#8a8e93; text-transform:uppercase; font-weight:700;
+    margin:16px 0 6px; }
+  .editor textarea, .editor input {
+    width:100%; box-sizing:border-box;
+    background:#141618; border:1px solid #0a0c0e; border-radius:6px;
+    color:#d8dade; padding:10px 12px;
+    font-family:'Inter',sans-serif; font-size:13px;
+    box-shadow: inset 0 2px 5px rgba(0,0,0,0.6); outline:none; }
+  .editor textarea { resize:vertical; min-height:110px; line-height:1.5; }
+  .ed-row { display:flex; gap:8px; margin-top:8px; }
+  .ed-row input { flex:1; }
+  .ed-chips { display:flex; flex-wrap:wrap; gap:6px; min-height:22px; }
+  .ed-chips .tag b { cursor:pointer; margin-left:5px; color:#ff8a78; }
+  .ed-empty { color:#5a5e63; font-size:11px; font-family:'JetBrains Mono',monospace; }
+  .topic-sug { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+  .topic-sug .tag { cursor:pointer; }
+  .topic-sug .tag.active { background: linear-gradient(180deg, #2d6694 0%, #1a3a52 100%); }
+  .ed-actions { display:flex; gap:10px; margin-top:22px; }
+  .ed-btn { font-family:'JetBrains Mono',monospace; font-size:11px; font-weight:700;
+    letter-spacing:1px; padding:11px 16px; border-radius:5px;
+    border:0.5px solid rgba(0,0,0,0.4); cursor:pointer; color:#d8dade;
+    background:linear-gradient(180deg,#5a5e63 0%,#3a3e43 100%);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.15), 0 2px 4px rgba(0,0,0,0.3); }
+  .ed-btn:active { transform:translateY(1px); }
+  .ed-btn.primary { background:linear-gradient(180deg,#2d6694 0%,#1a3a52 100%); }
+  .ed-btn.danger { background:linear-gradient(180deg,#8a2a20 0%,#5a150e 100%); margin-right:auto; }
+</style>
+</head>
+<body>
+
+<div class="screen">
+  <!-- TOP PANEL -->
+  <div class="top-panel brushed-strong">
+    <div class="brand-row">
+      <div class="brand-plate">
+        <div class="brand-dot"></div>
+        <div class="brand-name">VOXMASTER</div>
+        <div class="brand-meta">MK·II</div>
+      </div>
+      <div class="leds">
+        <div class="led-pill"><div class="led green on"></div><span class="led-label">PWR</span></div>
+        <div class="led-pill"><div class="led red" id="led-rec"></div><span class="led-label">REC</span></div>
+        <div class="led-pill"><div class="led amber" id="led-ai"></div><span class="led-label">AI</span></div>
+      </div>
+    </div>
+
+    <div class="center-col">
+      <!-- TIMER -->
+      <div class="lcd" id="lcd">
+        <span class="ghost">88:88:88</span>
+        <span class="val"><span id="t-min">00</span>:<span id="t-sec">00</span><span class="cs">:<span id="t-cs">00</span></span></span>
+      </div>
+
+      <!-- RECORD BUTTON -->
+      <div class="knob-wrap">
+        <div class="knob-bezel"></div>
+        <div class="knob-well"></div>
+        <button class="knob" id="knob">
+          <div class="knob-cap" id="knob-cap">
+            <svg viewBox="0 0 40 56" style="width:42%; height:42%;">
+              <defs><linearGradient id="mg" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#fafbfc"/>
+                <stop offset="0.5" stop-color="#9da1a6"/>
+                <stop offset="1" stop-color="#5a5e63"/>
+              </linearGradient></defs>
+              <rect x="13" y="2" width="14" height="30" rx="7" fill="url(#mg)" stroke="#5a5e63" stroke-width="1"/>
+              <path d="M6 26 Q6 38 20 38 Q34 38 34 26" fill="none" stroke="#3a3e43" stroke-width="2" stroke-linecap="round"/>
+              <line x1="20" y1="38" x2="20" y2="50" stroke="#3a3e43" stroke-width="2" stroke-linecap="round"/>
+              <line x1="12" y1="52" x2="28" y2="52" stroke="#3a3e43" stroke-width="2" stroke-linecap="round"/>
+            </svg>
+          </div>
+          <div class="knob-sheen"></div>
+        </button>
+      </div>
+
+      <!-- VU METER -->
+      <div class="vu-wrap">
+        <div class="vu-meter" id="vu-meter"></div>
+        <div class="vu-scale">
+          <span>−40</span><span>−20</span><span>−12</span><span>−6</span><span>−3</span><span class="hot">0dB</span>
+        </div>
+      </div>
+
+      <!-- TOGGLES -->
+      <div class="toggle-row">
+        <div class="toggle-stack">
+          <button class="toggle on" id="tog-mon"><div class="nub"></div></button>
+          <span class="toggle-label">Monitor</span>
+        </div>
+        <div class="toggle-stack">
+          <button class="toggle on" id="tog-ai"><div class="nub"></div></button>
+          <span class="toggle-label">Auto-transcribe</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="scroll-hint">▼ &nbsp; RECORDINGS BELOW &nbsp; ▼</div>
+  </div>
+
+  <!-- SEAM -->
+  <div class="seam">
+    <div class="screw l"></div>
+    <div class="screw r"></div>
+  </div>
+
+  <!-- NOTES -->
+  <div class="notes brushed-dark">
+    <div class="steel-plate">
+      <span class="title">Transcribed Recordings</span>
+      <span class="count" id="notes-count">0 · 0min</span>
+    </div>
+    <div id="notes-list"></div>
+    <div class="footer-engraved">━━ END OF SPOOL ━━</div>
+  </div>
+</div>
+
+<div class="editor-overlay" id="editor-overlay">
+  <div class="editor brushed-dark">
+    <div class="steel-plate">
+      <span class="title">Edit Note <span id="ed-num"></span></span>
+      <span class="count" id="ed-close" style="cursor:pointer">✕</span>
+    </div>
+    <label class="ed-label">Transcript · edits are re-summarized</label>
+    <textarea id="ed-text"></textarea>
+    <label class="ed-label">Tags</label>
+    <div class="ed-chips" id="ed-chips"></div>
+    <div class="ed-row">
+      <input id="ed-tag-input" placeholder="add tag…" autocomplete="off">
+      <button class="ed-btn" id="ed-tag-add">+</button>
+    </div>
+    <label class="ed-label">Topic</label>
+    <input id="ed-topic" placeholder="topic…" autocomplete="off">
+    <div class="topic-sug" id="ed-topic-sug"></div>
+    <div class="ed-actions">
+      <button class="ed-btn danger" id="ed-delete">DELETE</button>
+      <button class="ed-btn" id="ed-cancel">CANCEL</button>
+      <button class="ed-btn primary" id="ed-save">SAVE</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// ─── Native bridge (Android WebView). All state changes come from Kotlin. ───
+const native = window.VoxNative || { toggleRecord(){}, setAutoTranscribe(){}, updateNote(){}, deleteNote(){} };
+
+// VU meter
+const VU_COUNT = 32;
+const vuEl = document.getElementById('vu-meter');
+const vuLeds = [];
+for (let i = 0; i < VU_COUNT; i++) {
+  const d = document.createElement('div');
+  d.className = 'vu-led';
+  vuEl.appendChild(d);
+  vuLeds.push(d);
+}
+let micLevel = 0;
+function setVU(level, recording) {
+  const lit = recording ? Math.floor(level * VU_COUNT) : 0;
+  for (let i = 0; i < VU_COUNT; i++) {
+    let cls = 'vu-led';
+    if (i < lit) {
+      const pct = i / VU_COUNT;
+      if (pct < 0.55) cls += ' on-g';
+      else if (pct < 0.8) cls += ' on-a';
+      else cls += ' on-r';
+    }
+    if (vuLeds[i].className !== cls) vuLeds[i].className = cls;
+  }
+}
+
+// state + timer
+let recording = false, startedAt = 0, rafId = null;
+const knob = document.getElementById('knob');
+const knobCap = document.getElementById('knob-cap');
+const lcdEl = document.getElementById('lcd');
+const ledRec = document.getElementById('led-rec');
+const ledAi = document.getElementById('led-ai');
+
+function fmt(t) {
+  const m = Math.floor(t / 60).toString().padStart(2,'0');
+  const s = Math.floor(t % 60).toString().padStart(2,'0');
+  const cs = Math.floor((t % 1) * 100).toString().padStart(2,'0');
+  return {m, s, cs};
+}
+function setTime(t) {
+  const {m, s, cs} = fmt(t);
+  document.getElementById('t-min').textContent = m;
+  document.getElementById('t-sec').textContent = s;
+  document.getElementById('t-cs').textContent = cs;
+}
+function tick() {
+  setTime((Date.now() - startedAt) / 1000);
+  setVU(micLevel, true);
+  rafId = requestAnimationFrame(tick);
+}
+const MIC_SVG = `<svg viewBox="0 0 40 56" style="width:42%; height:42%;">
+  <defs><linearGradient id="mg2" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#fafbfc"/><stop offset="0.5" stop-color="#9da1a6"/><stop offset="1" stop-color="#5a5e63"/>
+  </linearGradient></defs>
+  <rect x="13" y="2" width="14" height="30" rx="7" fill="url(#mg2)" stroke="#5a5e63" stroke-width="1"/>
+  <path d="M6 26 Q6 38 20 38 Q34 38 34 26" fill="none" stroke="#3a3e43" stroke-width="2" stroke-linecap="round"/>
+  <line x1="20" y1="38" x2="20" y2="50" stroke="#3a3e43" stroke-width="2" stroke-linecap="round"/>
+  <line x1="12" y1="52" x2="28" y2="52" stroke="#3a3e43" stroke-width="2" stroke-linecap="round"/>
+</svg>`;
+
+knob.addEventListener('click', () => native.toggleRecord());
+document.getElementById('tog-mon').addEventListener('click', e => e.currentTarget.classList.toggle('on'));
+document.getElementById('tog-ai').addEventListener('click', e => {
+  const on = e.currentTarget.classList.toggle('on');
+  native.setAutoTranscribe(on);
+  updateAiLed();
+});
+
+// ─── Functions called FROM Kotlin ───
+let serverReady = false;
+function updateAiLed() {
+  const autoOn = document.getElementById('tog-ai').classList.contains('on');
+  ledAi.classList.toggle('on', serverReady && autoOn);
+}
+function uiServerReady(ready) {
+  serverReady = ready;
+  updateAiLed();
+}
+function uiStartRec() {
+  recording = true; startedAt = Date.now();
+  knob.classList.add('rec');
+  knobCap.innerHTML = '<div class="stop-square"></div>';
+  lcdEl.classList.add('rec');
+  ledRec.classList.add('on');
+  tick();
+}
+function uiStopRec() {
+  recording = false; cancelAnimationFrame(rafId);
+  knob.classList.remove('rec');
+  knobCap.innerHTML = MIC_SVG;
+  lcdEl.classList.remove('rec');
+  ledRec.classList.remove('on');
+  setVU(0, false);
+  setTime(0);
+}
+function uiLevel(x) { micLevel = x; }
+function uiProcessing(on) {
+  ledAi.classList.toggle('busy', on);
+  const ph = document.getElementById('processing-card');
+  if (on && !ph) {
+    const div = document.createElement('div');
+    div.id = 'processing-card';
+    div.innerHTML = noteHTML({ num:'···', title:'New recording — transcribing…', date:'NOW', duration:'--:--',
+      text:'Transcript will appear here once processing completes.', tags:['processing'] });
+    document.getElementById('notes-list').prepend(div);
+  } else if (!on && ph) {
+    ph.remove();
+  }
+}
+
+// notes
+let notes = [];
+function esc(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+function noteHTML(n) {
+  return `<button class="note-card" data-id="${esc(n.id || '')}"><div class="paper">
+    <div class="note-meta">
+      <span class="note-num">№ ${esc(n.num)}</span>
+      <span class="note-date">${esc(n.date)} · ${esc(n.duration)}</span>
+      ${n.topic ? `<span class="note-topic${n.needsTopicReview ? ' review' : ''}">@${esc(n.topic)}${n.needsTopicReview ? ' ?' : ''}</span>` : ''}
+    </div>
+    <h3 class="note-title">${esc(n.title)}</h3>
+    <p class="note-text">${esc(n.text)}</p>
+    <div class="note-tags">${(n.tags||[]).map(t => `<span class="tag">#${esc(t)}</span>`).join('')}</div>
+  </div></button>`;
+}
+function renderNotes() {
+  document.getElementById('notes-list').innerHTML = notes.map(noteHTML).join('');
+  const totalMin = notes.reduce((acc, n) => {
+    const [m,s] = String(n.duration).split(':').map(Number);
+    return acc + (m||0) + (s||0)/60;
+  }, 0);
+  document.getElementById('notes-count').textContent = `${notes.length} · ${Math.round(totalMin)}min`;
+}
+function uiNotes(arr) {
+  uiProcessing(false);
+  notes = arr;
+  renderNotes();
+}
+function uiBusy(on) { ledAi.classList.toggle('busy', on); }
+
+// ─── Note editor ───
+let topics = [];
+function uiTopics(arr) { topics = arr.map(t => t.name).filter(n => n !== 'inbox'); }
+
+const editorOverlay = document.getElementById('editor-overlay');
+const edText = document.getElementById('ed-text');
+const edTopic = document.getElementById('ed-topic');
+const edTagInput = document.getElementById('ed-tag-input');
+const edDelete = document.getElementById('ed-delete');
+let editing = null, edTags = [], deleteArmed = false;
+
+document.getElementById('notes-list').addEventListener('click', e => {
+  const card = e.target.closest('.note-card');
+  if (!card || !card.dataset.id) return;
+  const n = notes.find(x => x.id === card.dataset.id);
+  if (n) openEditor(n);
+});
+
+function openEditor(n) {
+  editing = n;
+  edTags = [...(n.tags || [])];
+  document.getElementById('ed-num').textContent = '№ ' + n.num;
+  edText.value = n.text || '';
+  edTopic.value = n.topic === 'inbox' ? '' : (n.topic || '');
+  edTagInput.value = '';
+  deleteArmed = false; edDelete.textContent = 'DELETE';
+  renderChips(); renderTopicSug();
+  editorOverlay.classList.add('on');
+}
+function closeEditor() { editorOverlay.classList.remove('on'); editing = null; }
+
+function renderChips() {
+  document.getElementById('ed-chips').innerHTML = edTags.length
+    ? edTags.map((t, i) => `<span class="tag">#${esc(t)}<b data-i="${i}">×</b></span>`).join('')
+    : '<span class="ed-empty">no tags</span>';
+}
+document.getElementById('ed-chips').addEventListener('click', e => {
+  const b = e.target.closest('b[data-i]');
+  if (!b) return;
+  edTags.splice(Number(b.dataset.i), 1);
+  renderChips();
+});
+function addTag() {
+  const t = edTagInput.value.trim().toLowerCase().replace(/^#/, '');
+  if (t && !edTags.includes(t)) { edTags.push(t); renderChips(); }
+  edTagInput.value = '';
+}
+document.getElementById('ed-tag-add').addEventListener('click', addTag);
+edTagInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addTag(); } });
+
+// Topic autocomplete: suggestions come from the backend's topics list (typo-safe),
+// free text still allowed to create a brand-new topic.
+function renderTopicSug() {
+  const q = edTopic.value.trim().toLowerCase();
+  const matches = topics.filter(t => !q || t.toLowerCase().includes(q)).slice(0, 8);
+  document.getElementById('ed-topic-sug').innerHTML = matches
+    .map(t => `<span class="tag${t === q ? ' active' : ''}" data-t="${esc(t)}">@${esc(t)}</span>`).join('');
+}
+edTopic.addEventListener('input', renderTopicSug);
+document.getElementById('ed-topic-sug').addEventListener('click', e => {
+  const s = e.target.closest('[data-t]');
+  if (s) { edTopic.value = s.dataset.t; renderTopicSug(); }
+});
+
+document.getElementById('ed-close').addEventListener('click', closeEditor);
+document.getElementById('ed-cancel').addEventListener('click', closeEditor);
+editorOverlay.addEventListener('click', e => { if (e.target === editorOverlay) closeEditor(); });
+
+document.getElementById('ed-save').addEventListener('click', () => {
+  if (!editing) return;
+  const payload = { tags: edTags };
+  const topic = edTopic.value.trim().toLowerCase();
+  if (topic) payload.topic = topic;
+  const txt = edText.value.trim();
+  if (txt && txt !== (editing.text || '').trim()) payload.transcript = txt;
+  native.updateNote(editing.id, JSON.stringify(payload));
+  closeEditor();
+});
+
+edDelete.addEventListener('click', () => {
+  if (!editing) return;
+  if (!deleteArmed) { deleteArmed = true; edDelete.textContent = 'SURE?'; return; }
+  native.deleteNote(editing.id);
+  closeEditor();
+});
+
+renderNotes(); setVU(0, false);
+</script>
+</body>
+</html>

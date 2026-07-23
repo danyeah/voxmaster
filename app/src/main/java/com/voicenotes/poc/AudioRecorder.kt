@@ -23,6 +23,11 @@ class AudioRecorder(private val context: Context) {
     private var audioRecord: AudioRecord? = null
     private var isRecording = false
 
+    /** Normalized mic peak level [0..1] of the last buffer, for VU meter display. */
+    @Volatile
+    var peakLevel: Float = 0f
+        private set
+
     val hasPermission: Boolean
         get() = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
                 PackageManager.PERMISSION_GRANTED
@@ -45,9 +50,21 @@ class AudioRecorder(private val context: Context) {
             FileOutputStream(outFile).use { fos ->
                 while (isRecording) {
                     val read = audioRecord?.read(buffer, 0, buffer.size) ?: 0
-                    if (read > 0) fos.write(buffer, 0, read)
+                    if (read > 0) {
+                        fos.write(buffer, 0, read)
+                        var peak = 0
+                        var i = 0
+                        while (i < read - 1) {
+                            val sample = (buffer[i].toInt() and 0xFF) or (buffer[i + 1].toInt() shl 8)
+                            val abs = if (sample < 0) -sample else sample
+                            if (abs > peak) peak = abs
+                            i += 2
+                        }
+                        peakLevel = peak / 32768f
+                    }
                 }
             }
+            peakLevel = 0f
         }.start()
 
         return outFile
