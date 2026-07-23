@@ -37,6 +37,14 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_notes_created ON notes(created_at DESC);
 `);
 
+// Additive migrations — ALTER TABLE fails harmlessly if the column exists
+for (const ddl of [
+  `ALTER TABLE notes ADD COLUMN action TEXT`,
+  `ALTER TABLE notes ADD COLUMN action_status TEXT NOT NULL DEFAULT 'none'`,
+]) {
+  try { db.exec(ddl); } catch { /* column already exists */ }
+}
+
 /** The "inbox" topic holds notes whose topic could not be confidently detected. */
 export const INBOX_TOPIC_ID = 'inbox';
 db.prepare(
@@ -63,4 +71,6 @@ export interface NoteRow {
   embedding: string;
   audio_path: string | null;
   device_id: string | null;
+  action: string | null;
+  action_status: string;
 }

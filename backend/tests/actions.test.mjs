@@ -1,0 +1,31 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { sanitizeAction, nextActionStatus } from '../dist/actions.js';
+
+test('valid create_event passes through', () => {
+  const a = sanitizeAction({ type: 'create_event', title: 'Call Marco',
+    start: '2026-07-25T15:00:00+02:00', end: '2026-07-25T16:00:00+02:00' });
+  assert.equal(a.type, 'create_event');
+  assert.equal(a.end, '2026-07-25T16:00:00+02:00');
+});
+
+test('set_reminder without end gets end=null', () => {
+  const a = sanitizeAction({ type: 'set_reminder', title: 'Latte', start: '2026-07-24T08:00:00+02:00' });
+  assert.equal(a.end, null);
+});
+
+test('malformed action returns null, never throws', () => {
+  assert.equal(sanitizeAction({ type: 'launch_missiles', title: 'x', start: 'boom' }), null);
+  assert.equal(sanitizeAction('garbage'), null);
+  assert.equal(sanitizeAction(null), null);
+  assert.equal(sanitizeAction({ type: 'create_event', title: 'no date' }), null);
+});
+
+test('unparseable ISO start returns null', () => {
+  assert.equal(sanitizeAction({ type: 'create_event', title: 'x', start: 'domani' }), null);
+});
+
+test('status: action -> proposed, null -> none', () => {
+  assert.equal(nextActionStatus({ type: 'set_reminder', title: 'x', start: '2026-07-24T08:00:00+02:00', end: null }), 'proposed');
+  assert.equal(nextActionStatus(null), 'none');
+});
