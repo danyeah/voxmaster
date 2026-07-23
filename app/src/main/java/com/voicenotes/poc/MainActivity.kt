@@ -34,11 +34,12 @@ class MainActivity : AppCompatActivity() {
     private var recordStartMs = 0L
     private var levelJob: Job? = null
     private var processingJob: Job? = null
+    private val notesCache = mutableMapOf<String, org.json.JSONObject>()
 
-    private val requestPermission = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (!granted) toast("⛔ Mic permission denied")
+    private val requestPermissions = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        if (grants[Manifest.permission.RECORD_AUDIO] != true) toast("⛔ Mic permission denied")
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -51,11 +52,17 @@ class MainActivity : AppCompatActivity() {
 
         setupWebView()
 
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
-            != PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermission.launch(Manifest.permission.RECORD_AUDIO)
+        val wanted = mutableListOf(
+            Manifest.permission.RECORD_AUDIO,
+            Manifest.permission.READ_CALENDAR,
+            Manifest.permission.WRITE_CALENDAR
+        )
+        if (android.os.Build.VERSION.SDK_INT >= 33) wanted.add(Manifest.permission.POST_NOTIFICATIONS)
+        val missing = wanted.filter {
+            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }
+        if (missing.isNotEmpty()) requestPermissions.launch(missing.toTypedArray())
+        ReminderStore.rescheduleAll(this)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -109,6 +116,33 @@ class MainActivity : AppCompatActivity() {
                 )
             }
         }
+
+        @JavascriptInterface
+        fun executeAction(id: String) {
+            lifecycleScope.launch {
+                val note = notesCache[id] ?: return@launch toast("❌ note not found")
+                val result = withContext(Dispatchers.IO) { ActionExecutor.execute(this@MainActivity, note) }
+                result.fold(
+                    onSuccess = { desc ->
+                        withContext(Dispatchers.IO) {
+                            engine.updateNote(id, org.json.JSONObject().put("action_status", "executed"))
+                        }
+                        pushNotes(); toast("✅ $desc")
+                    },
+                    onFailure = { toast("❌ ${it.message}") }
+                )
+            }
+        }
+
+        @JavascriptInterface
+        fun dismissAction(id: String) {
+            lifecycleScope.launch {
+                withContext(Dispatchers.IO) {
+                    engine.updateNote(id, org.json.JSONObject().put("action_status", "dismissed"))
+                }
+                pushNotes()
+            }
+        }
     }
 
     private fun js(call: String) {
@@ -135,7 +169,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun startRecording() {
         if (!recorder.hasPermission) {
-            requestPermission.launch(Manifest.permission.RECORD_AUDIO)
+            requestPermissions.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
             return
         }
         currentPcmFile = recorder.startRecording() ?: return
@@ -201,7 +235,14 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val notes = withContext(Dispatchers.IO) { engine.fetchNotes() }
             notes.fold(
-                onSuccess = { js("uiNotes($it)") },
+                onSuccess = {
+                    notesCache.clear()
+                    for (i in 0 until it.length()) {
+                        val n = it.getJSONObject(i)
+                        notesCache[n.getString("id")] = n
+                    }
+                    js("uiNotes($it)")
+                },
                 onFailure = { toast("⚠ Notes: ${it.message}") }
             )
             withContext(Dispatchers.IO) { engine.fetchTopics() }
