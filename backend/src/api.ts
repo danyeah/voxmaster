@@ -5,7 +5,8 @@ import { unlinkSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { config } from './config.js';
 import { db, INBOX_TOPIC_ID, NoteRow, TopicRow } from './db.js';
-import { embed, resummarize } from './clients.js';
+import { embed, reanalyzeText } from './clients.js';
+import { nextActionStatus } from './actions.js';
 import { cosine, processNote } from './pipeline.js';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 100 * 1024 * 1024 } });
@@ -38,6 +39,8 @@ function toApiNote(row: NoteRow, num: number): object {
     intent: row.intent,
     needsTopicReview: row.needs_topic_review === 1,
     createdAt: row.created_at,
+    action: row.action ? JSON.parse(row.action) : null,
+    actionStatus: row.action_status,
   };
 }
 
@@ -79,6 +82,11 @@ app.get('/notes', async (req, res) => {
     const { topic, tag, q } = req.query as { topic?: string; tag?: string; q?: string };
     let sql = `SELECT n.* FROM notes n JOIN topics t ON t.id = n.topic_id WHERE 1=1`;
     const params: string[] = [];
+    if (req.query.pending_reminders === '1') {
+      sql += ` AND n.action_status = 'executed'
+               AND json_extract(n.action, '$.type') = 'set_reminder'
+               AND json_extract(n.action, '$.start') > datetime('now', 'localtime')`;
+    }
     if (topic) { sql += ` AND t.name = ? COLLATE NOCASE`; params.push(topic); }
     if (tag) {
       sql += ` AND EXISTS (SELECT 1 FROM json_each(n.tags) WHERE json_each.value = ? COLLATE NOCASE)`;
@@ -123,11 +131,25 @@ app.patch('/notes/:id', async (req, res) => {
     };
 
     const newTranscript = typeof transcript === 'string' ? transcript.trim() : row.transcript;
-    // Hand-edited transcript with no explicit summary → regenerate the summary
     let newSummary = typeof summary === 'string' ? summary.trim() : row.summary;
+    let newAction = row.action;
+    let newActionStatus = row.action_status;
+
+    // Hand-edited transcript → regenerate summary AND action (spec: fresh confirmation)
     if (typeof summary !== 'string' && newTranscript !== row.transcript) {
-      newSummary = await resummarize(newTranscript);
+      const re = await reanalyzeText(newTranscript);
+      newSummary = re.summary;
+      newAction = re.action ? JSON.stringify(re.action) : null;
+      newActionStatus = nextActionStatus(re.action);
     }
+
+    // Explicit status change from the app
+    const { action_status } = req.body as { action_status?: string };
+    if (action_status === 'executed' || action_status === 'dismissed') {
+      if (!row.action) return res.status(400).json({ error: 'note has no action' });
+      newActionStatus = action_status;
+    }
+
     const newTags = Array.isArray(tags)
       ? JSON.stringify(tags.map((t) => String(t).trim().toLowerCase()).filter(Boolean))
       : row.tags;
@@ -148,8 +170,9 @@ app.patch('/notes/:id', async (req, res) => {
 
     db.prepare(
       `UPDATE notes SET summary = ?, transcript = ?, tags = ?, topic_id = ?,
-                        needs_topic_review = ?, embedding = ? WHERE id = ?`
-    ).run(newSummary, newTranscript, newTags, topicId, needsReview, embedding, row.id);
+                        needs_topic_review = ?, embedding = ?, action = ?, action_status = ?
+       WHERE id = ?`
+    ).run(newSummary, newTranscript, newTags, topicId, needsReview, embedding, newAction, newActionStatus, row.id);
 
     const updated = db.prepare(`SELECT * FROM notes WHERE id = ?`).get(row.id) as NoteRow;
     res.json(listNotes([updated])[0]);

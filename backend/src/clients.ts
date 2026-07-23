@@ -93,15 +93,22 @@ function extractJson(content: string): string {
   return body.slice(start, end + 1);
 }
 
-/** Regenerates only the summary — used when the user edits a transcript by hand. */
-export async function resummarize(transcript: string): Promise<string> {
+/** Re-runs summary + action extraction for a hand-edited transcript (tags/topic untouched). */
+export async function reanalyzeText(transcript: string): Promise<{ summary: string; action: Action | null }> {
+  const now = new Date();
   const res = await fetch(`${config.LLM_URL}/v1/chat/completions`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       messages: [{
         role: 'user',
-        content: `Below is the transcript of a voice note. Respond ONLY with a JSON object, no prose, no markdown:\n{"summary": "1-2 sentences, SAME language as transcript"}\n\nTranscript:\n${transcript}`,
+        content: `Below is the transcript of a voice note. Respond ONLY with a JSON object, no prose, no markdown:
+{"summary": "1-2 sentences, SAME language as transcript",
+ "action": null OR (only if the note asks to schedule/remember something WITH a resolvable date/time) {"type": "create_event | set_reminder", "title": "...", "start": "ISO 8601 +02:00", "end": "ISO 8601 or null"}}
+Current datetime: ${now.toISOString().slice(0, 19)}, timezone Europe/Rome (+02:00). Never guess unresolvable dates: use null.
+
+Transcript:
+${transcript}`,
       }],
       temperature: 0.3,
       chat_template_kwargs: { enable_thinking: false },
@@ -109,8 +116,8 @@ export async function resummarize(transcript: string): Promise<string> {
   });
   if (!res.ok) throw new Error(`llm HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
   const body = (await res.json()) as { choices: { message: { content: string } }[] };
-  const parsed = JSON.parse(extractJson(body.choices[0].message.content)) as { summary?: string };
-  return (parsed.summary ?? '').trim();
+  const parsed = JSON.parse(extractJson(body.choices[0].message.content)) as { summary?: string; action?: unknown };
+  return { summary: (parsed.summary ?? '').trim(), action: sanitizeAction(parsed.action) };
 }
 
 // ─── Ollama embeddings (bge-m3) ───
