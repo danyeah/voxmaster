@@ -1,0 +1,31 @@
+services:
+  voxnotes-api:
+    build: .
+    container_name: voxnotes-api
+    restart: unless-stopped
+    # host network: reaches whisper (:8022), llama (:8020) and ollama (:11434) on localhost
+    network_mode: host
+    environment:
+      TZ: Europe/Rome
+      PORT: "8030"
+      DATA_DIR: /data
+      WHISPER_URL: http://127.0.0.1:8022
+      LLM_URL: http://127.0.0.1:8020
+      OLLAMA_URL: http://127.0.0.1:11434
+    volumes:
+      - ./data:/data
+    depends_on:
+      - ollama
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: voxnotes-ollama
+    restart: unless-stopped
+    # CPU only — the 3090 is fully occupied by Qwen
+    ports:
+      - "127.0.0.1:11434:11434"
+    volumes:
+      - ollama-models:/root/.ollama
+
+volumes:
+  ollama-models:

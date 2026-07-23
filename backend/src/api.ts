@@ -1,0 +1,199 @@
+import express from 'express';
+import multer from 'multer';
+import { randomUUID } from 'node:crypto';
+import { unlinkSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { config } from './config.js';
+import { db, INBOX_TOPIC_ID, NoteRow, TopicRow } from './db.js';
+import { embed, resummarize } from './clients.js';
+import { cosine, processNote } from './pipeline.js';
+
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 100 * 1024 * 1024 } });
+
+export const app = express();
+
+// Android's HttpURLConnection cannot send PATCH — accept POST + override header
+app.use((req, _res, next) => {
+  const override = req.header('x-http-method-override');
+  if (override && req.method === 'POST') req.method = override.toUpperCase();
+  next();
+});
+app.use(express.json());
+
+const DAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+
+/** Shape a DB row into what the app's UI renders directly. */
+function toApiNote(row: NoteRow, num: number): object {
+  const d = new Date(row.created_at + 'Z');
+  const topic = db.prepare(`SELECT name FROM topics WHERE id = ?`).get(row.topic_id) as { name: string };
+  return {
+    id: row.id,
+    num: String(num).padStart(3, '0'),
+    title: row.summary || 'Untitled recording',
+    date: `${DAYS[d.getDay()]} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`,
+    duration: `${String(Math.floor(row.duration_sec / 60)).padStart(2, '0')}:${String(row.duration_sec % 60).padStart(2, '0')}`,
+    text: row.transcript,
+    tags: JSON.parse(row.tags),
+    topic: topic?.name ?? 'inbox',
+    intent: row.intent,
+    needsTopicReview: row.needs_topic_review === 1,
+    createdAt: row.created_at,
+  };
+}
+
+function listNotes(rows: NoteRow[]): object[] {
+  const total = (db.prepare(`SELECT COUNT(*) AS c FROM notes`).get() as { c: number }).c;
+  const rowids = db.prepare(`SELECT id, rowid FROM notes`).all() as { id: string; rowid: number }[];
+  const numById = new Map(rowids.map((r) => [r.id, r.rowid]));
+  return rows.map((r) => toApiNote(r, numById.get(r.id) ?? total));
+}
+
+app.get('/health', async (_req, res) => {
+  try {
+    const llm = await fetch(`${config.LLM_URL}/health`).then((r) => r.json()) as { status?: string };
+    const whisperUp = await fetch(config.WHISPER_URL).then((r) => r.status > 0, () => false);
+    const models = await fetch(`${config.LLM_URL}/v1/models`).then((r) => r.json()) as { data: { id: string }[] };
+    res.json({
+      status: llm.status === 'ok' && whisperUp ? 'ok' : 'degraded',
+      model: models.data?.[0]?.id ?? 'unknown',
+    });
+  } catch (e) {
+    res.status(503).json({ status: 'down', error: String(e) });
+  }
+});
+
+app.post('/notes', upload.single('file'), async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'missing file' });
+    const durationSec = parseInt(req.body.duration_sec ?? '0', 10) || 0;
+    const note = await processNote(req.file.buffer, durationSec, req.body.device_id ?? null);
+    res.json(listNotes([note])[0]);
+  } catch (e) {
+    console.error('[POST /notes]', e);
+    res.status(500).json({ error: String(e) });
+  }
+});
+
+app.get('/notes', async (req, res) => {
+  try {
+    const { topic, tag, q } = req.query as { topic?: string; tag?: string; q?: string };
+    let sql = `SELECT n.* FROM notes n JOIN topics t ON t.id = n.topic_id WHERE 1=1`;
+    const params: string[] = [];
+    if (topic) { sql += ` AND t.name = ? COLLATE NOCASE`; params.push(topic); }
+    if (tag) {
+      sql += ` AND EXISTS (SELECT 1 FROM json_each(n.tags) WHERE json_each.value = ? COLLATE NOCASE)`;
+      params.push(tag);
+    }
+    let rows = db.prepare(sql + ` ORDER BY n.created_at DESC LIMIT 200`).all(...params) as NoteRow[];
+
+    if (q) {
+      const [qEmbedding] = await embed([q]);
+      rows = rows
+        .map((r) => ({ r, score: cosine(qEmbedding, JSON.parse(r.embedding)) }))
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 20)
+        .map((x) => x.r);
+    }
+    res.json(listNotes(rows));
+  } catch (e) {
+    console.error('[GET /notes]', e);
+    res.status(500).json({ error: String(e) });
+  }
+});
+
+/** Finds a topic by name (case-insensitive) or creates it with its embedding. */
+async function getOrCreateTopic(name: string): Promise<TopicRow> {
+  const existing = db.prepare(`SELECT * FROM topics WHERE name = ? COLLATE NOCASE`).get(name) as
+    | TopicRow | undefined;
+  if (existing) return existing;
+  const [embedding] = await embed([name]);
+  const id = randomUUID();
+  db.prepare(`INSERT INTO topics (id, name, embedding) VALUES (?, ?, ?)`)
+    .run(id, name, JSON.stringify(embedding));
+  return db.prepare(`SELECT * FROM topics WHERE id = ?`).get(id) as TopicRow;
+}
+
+app.patch('/notes/:id', async (req, res) => {
+  try {
+    const row = db.prepare(`SELECT * FROM notes WHERE id = ?`).get(req.params.id) as NoteRow | undefined;
+    if (!row) return res.status(404).json({ error: 'note not found' });
+
+    const { summary, transcript, tags, topic } = req.body as {
+      summary?: string; transcript?: string; tags?: string[]; topic?: string;
+    };
+
+    const newTranscript = typeof transcript === 'string' ? transcript.trim() : row.transcript;
+    // Hand-edited transcript with no explicit summary → regenerate the summary
+    let newSummary = typeof summary === 'string' ? summary.trim() : row.summary;
+    if (typeof summary !== 'string' && newTranscript !== row.transcript) {
+      newSummary = await resummarize(newTranscript);
+    }
+    const newTags = Array.isArray(tags)
+      ? JSON.stringify(tags.map((t) => String(t).trim().toLowerCase()).filter(Boolean))
+      : row.tags;
+
+    let topicId = row.topic_id;
+    let needsReview = row.needs_topic_review;
+    if (typeof topic === 'string' && topic.trim()) {
+      topicId = (await getOrCreateTopic(topic.trim().toLowerCase())).id;
+      needsReview = 0;
+    }
+
+    // Text changed → the semantic index must follow
+    let embedding = row.embedding;
+    if (newSummary !== row.summary || newTranscript !== row.transcript) {
+      const [e] = await embed([`${newSummary}\n${newTranscript}`]);
+      embedding = JSON.stringify(e);
+    }
+
+    db.prepare(
+      `UPDATE notes SET summary = ?, transcript = ?, tags = ?, topic_id = ?,
+                        needs_topic_review = ?, embedding = ? WHERE id = ?`
+    ).run(newSummary, newTranscript, newTags, topicId, needsReview, embedding, row.id);
+
+    const updated = db.prepare(`SELECT * FROM notes WHERE id = ?`).get(row.id) as NoteRow;
+    res.json(listNotes([updated])[0]);
+  } catch (e) {
+    console.error('[PATCH /notes/:id]', e);
+    res.status(500).json({ error: String(e) });
+  }
+});
+
+app.delete('/notes/:id', (req, res) => {
+  const row = db.prepare(`SELECT audio_path FROM notes WHERE id = ?`).get(req.params.id) as
+    | { audio_path: string | null } | undefined;
+  if (!row) return res.status(404).json({ error: 'note not found' });
+
+  db.prepare(`DELETE FROM notes WHERE id = ?`).run(req.params.id);
+  if (row.audio_path) {
+    const path = join(config.DATA_DIR, row.audio_path);
+    if (existsSync(path)) unlinkSync(path);
+  }
+  res.json({ deleted: req.params.id });
+});
+
+app.get('/tags', (_req, res) => {
+  const rows = db.prepare(
+    `SELECT json_each.value AS tag, COUNT(*) AS count
+     FROM notes, json_each(notes.tags)
+     GROUP BY json_each.value COLLATE NOCASE
+     ORDER BY count DESC, tag`
+  ).all();
+  res.json(rows);
+});
+
+app.get('/topics', (_req, res) => {
+  const rows = db.prepare(
+    `SELECT t.id, t.name, COUNT(n.id) AS count
+     FROM topics t LEFT JOIN notes n ON n.topic_id = t.id
+     GROUP BY t.id ORDER BY count DESC`
+  ).all();
+  res.json(rows);
+});
+
+app.get('/notes/:id/audio', (req, res) => {
+  const row = db.prepare(`SELECT audio_path FROM notes WHERE id = ?`).get(req.params.id) as
+    | { audio_path: string | null } | undefined;
+  if (!row?.audio_path) return res.status(404).json({ error: 'not found' });
+  res.sendFile(join(process.cwd(), config.DATA_DIR, row.audio_path));
+});

@@ -1,0 +1,124 @@
+import { z } from 'zod';
+import { config } from './config.js';
+
+// ─── whisper-server ───
+
+export async function transcribe(wav: Buffer, filename: string): Promise<string> {
+  const form = new FormData();
+  form.append('file', new Blob([new Uint8Array(wav)], { type: 'audio/wav' }), filename);
+  form.append('response_format', 'json');
+
+  const res = await fetch(`${config.WHISPER_URL}/inference`, { method: 'POST', body: form });
+  if (!res.ok) throw new Error(`whisper HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  const body = (await res.json()) as { text?: string };
+  return (body.text ?? '').trim();
+}
+
+// ─── llama-server (Qwen) ───
+
+export const AnalysisSchema = z.object({
+  summary: z.string(),
+  tags: z.array(z.string()).default([]),
+  intent: z.enum(['note_only', 'create_event', 'send_email', 'set_reminder']).default('note_only'),
+  topic: z.object({
+    name: z.string().default(''),
+    matched_existing: z.boolean().default(false),
+    confidence: z.number().min(0).max(1).default(0),
+  }),
+});
+export type Analysis = z.infer<typeof AnalysisSchema>;
+
+const ANALYSIS_PROMPT = (transcript: string, existingTopics: string[]) => `Below is the transcript of a voice note. Analyze it and respond ONLY with a JSON object, no prose, no markdown:
+{
+  "summary": "1-2 sentences, SAME language as transcript",
+  "tags": ["short keywords"],
+  "intent": "note_only | create_event | send_email | set_reminder",
+  "topic": {
+    "name": "the single best topic for this note",
+    "matched_existing": true if you picked from the existing topics list below,
+    "confidence": 0.0-1.0 how sure you are about the topic
+  }
+}
+
+Existing topics (STRONGLY prefer one of these if it fits): ${existingTopics.length ? existingTopics.join(', ') : '(none yet)'}
+Topic naming rules: lowercase, 1-3 words, the note's domain (e.g. "lavoro", "casa", "salute"), NOT a rephrasing of the content.
+
+Transcript:
+${transcript}`;
+
+export async function analyze(transcript: string, existingTopics: string[]): Promise<Analysis> {
+  // NOTE: no response_format/json_schema — this llama-server build fails to init
+  // samplers with grammar constraints (Qwen3.6 MTP). Prompt + extraction instead.
+  const res = await fetch(`${config.LLM_URL}/v1/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      messages: [{ role: 'user', content: ANALYSIS_PROMPT(transcript, existingTopics) }],
+      temperature: 0.3,
+      chat_template_kwargs: { enable_thinking: false },
+    }),
+  });
+  if (!res.ok) throw new Error(`llm HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  const body = (await res.json()) as { choices: { message: { content: string } }[] };
+  const content = body.choices[0].message.content;
+  return AnalysisSchema.parse(JSON.parse(extractJson(content)));
+}
+
+/** Strips the (empty) <think> block and any prose around the JSON object. */
+function extractJson(content: string): string {
+  const body = content.includes('</think>') ? content.split('</think>').pop()! : content;
+  const start = body.indexOf('{');
+  const end = body.lastIndexOf('}');
+  if (start < 0 || end <= start) throw new Error(`No JSON in LLM response: ${content.slice(0, 200)}`);
+  return body.slice(start, end + 1);
+}
+
+/** Regenerates only the summary — used when the user edits a transcript by hand. */
+export async function resummarize(transcript: string): Promise<string> {
+  const res = await fetch(`${config.LLM_URL}/v1/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      messages: [{
+        role: 'user',
+        content: `Below is the transcript of a voice note. Respond ONLY with a JSON object, no prose, no markdown:\n{"summary": "1-2 sentences, SAME language as transcript"}\n\nTranscript:\n${transcript}`,
+      }],
+      temperature: 0.3,
+      chat_template_kwargs: { enable_thinking: false },
+    }),
+  });
+  if (!res.ok) throw new Error(`llm HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  const body = (await res.json()) as { choices: { message: { content: string } }[] };
+  const parsed = JSON.parse(extractJson(body.choices[0].message.content)) as { summary?: string };
+  return (parsed.summary ?? '').trim();
+}
+
+// ─── Ollama embeddings (bge-m3) ───
+
+export async function embed(texts: string[]): Promise<number[][]> {
+  const res = await fetch(`${config.OLLAMA_URL}/api/embed`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: config.EMBED_MODEL, input: texts }),
+  });
+  if (!res.ok) throw new Error(`ollama HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  const body = (await res.json()) as { embeddings: number[][] };
+  return body.embeddings;
+}
+
+/** Auto-pulls the embedding model if missing (same self-heal as mattermost-knowledge-bot). */
+export async function ensureEmbedModelReady(): Promise<void> {
+  const tags = await fetch(`${config.OLLAMA_URL}/api/tags`);
+  if (tags.ok) {
+    const body = (await tags.json()) as { models?: { name: string }[] };
+    if (body.models?.some((m) => m.name.startsWith(config.EMBED_MODEL))) return;
+  }
+  console.log(`[ollama] pulling ${config.EMBED_MODEL}...`);
+  const pull = await fetch(`${config.OLLAMA_URL}/api/pull`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: config.EMBED_MODEL, stream: false }),
+  });
+  if (!pull.ok) throw new Error(`ollama pull failed: HTTP ${pull.status}`);
+  console.log(`[ollama] ${config.EMBED_MODEL} ready`);
+}
