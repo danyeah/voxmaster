@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { config } from './config.js';
 import { db, INBOX_TOPIC_ID, NoteRow, TopicRow } from './db.js';
 import { analyze, embed, transcribe } from './clients.js';
+import { nextActionStatus } from './actions.js';
 
 export function cosine(a: number[], b: number[]): number {
   if (a.length === 0 || a.length !== b.length) return 0;
@@ -76,12 +77,15 @@ export async function processNote(
 
   db.prepare(
     `INSERT INTO notes (id, duration_sec, transcript, summary, intent, topic_id,
-                        needs_topic_review, tags, embedding, audio_path, device_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+                        needs_topic_review, tags, embedding, audio_path, device_id,
+                        action, action_status)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     id, durationSec, transcript, analysis.summary, analysis.intent, topicId,
     needsReview ? 1 : 0, JSON.stringify(analysis.tags), JSON.stringify(noteEmbedding),
-    audioPath, deviceId
+    audioPath, deviceId,
+    analysis.action ? JSON.stringify(analysis.action) : null,
+    nextActionStatus(analysis.action)
   );
 
   return db.prepare(`SELECT * FROM notes WHERE id = ?`).get(id) as NoteRow;

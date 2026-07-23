@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { config } from './config.js';
+import { Action, sanitizeAction } from './actions.js';
 
 // ─── whisper-server ───
 
@@ -25,10 +26,17 @@ export const AnalysisSchema = z.object({
     matched_existing: z.boolean().default(false),
     confidence: z.number().min(0).max(1).default(0),
   }),
+  action: z.unknown().nullable().default(null),
 });
 export type Analysis = z.infer<typeof AnalysisSchema>;
 
-const ANALYSIS_PROMPT = (transcript: string, existingTopics: string[]) => `Below is the transcript of a voice note. Analyze it and respond ONLY with a JSON object, no prose, no markdown:
+export type AnalysisResult = Omit<Analysis, 'action'> & { action: Action | null };
+
+const ANALYSIS_PROMPT = (transcript: string, existingTopics: string[]) => {
+  const now = new Date();
+  const iso = now.toISOString().slice(0, 19);
+  const weekday = now.toLocaleDateString('en-US', { weekday: 'long' });
+  return `Below is the transcript of a voice note. Analyze it and respond ONLY with a JSON object, no prose, no markdown:
 {
   "summary": "1-2 sentences, SAME language as transcript",
   "tags": ["short keywords"],
@@ -37,16 +45,27 @@ const ANALYSIS_PROMPT = (transcript: string, existingTopics: string[]) => `Below
     "name": "the single best topic for this note",
     "matched_existing": true if you picked from the existing topics list below,
     "confidence": 0.0-1.0 how sure you are about the topic
+  },
+  "action": null OR (ONLY when intent is create_event or set_reminder AND the note contains a resolvable date/time) {
+    "type": "create_event | set_reminder",
+    "title": "short imperative title for the calendar/reminder",
+    "start": "ISO 8601 with +02:00 offset, resolved from the note",
+    "end": "ISO 8601 or null (events without explicit end: start + 1 hour)"
   }
 }
+
+Current datetime: ${iso} (${weekday}), timezone Europe/Rome (+02:00).
+Resolve relative expressions against it: "domani alle 15" -> tomorrow 15:00, "venerdì" -> the NEXT Friday, "tra due ore" -> now + 2h.
+If no concrete date/time can be resolved, "action" MUST be null — never guess.
 
 Existing topics (STRONGLY prefer one of these if it fits): ${existingTopics.length ? existingTopics.join(', ') : '(none yet)'}
 Topic naming rules: lowercase, 1-3 words, the note's domain (e.g. "lavoro", "casa", "salute"), NOT a rephrasing of the content.
 
 Transcript:
 ${transcript}`;
+};
 
-export async function analyze(transcript: string, existingTopics: string[]): Promise<Analysis> {
+export async function analyze(transcript: string, existingTopics: string[]): Promise<AnalysisResult> {
   // NOTE: no response_format/json_schema — this llama-server build fails to init
   // samplers with grammar constraints (Qwen3.6 MTP). Prompt + extraction instead.
   const res = await fetch(`${config.LLM_URL}/v1/chat/completions`, {
@@ -61,7 +80,8 @@ export async function analyze(transcript: string, existingTopics: string[]): Pro
   if (!res.ok) throw new Error(`llm HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
   const body = (await res.json()) as { choices: { message: { content: string } }[] };
   const content = body.choices[0].message.content;
-  return AnalysisSchema.parse(JSON.parse(extractJson(content)));
+  const parsed = AnalysisSchema.parse(JSON.parse(extractJson(content)));
+  return { ...parsed, action: sanitizeAction(parsed.action) };
 }
 
 /** Strips the (empty) <think> block and any prose around the JSON object. */
