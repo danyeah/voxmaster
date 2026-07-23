@@ -247,6 +247,9 @@
   .note-topic { font-family:'JetBrains Mono',monospace; font-size:9px;
     color:#9ab048; letter-spacing:1px; font-weight:700; }
   .note-topic.review { color:#ffc23a; }
+  .note-action { font-family:'JetBrains Mono',monospace; font-size:9px; letter-spacing:1px;
+    font-weight:700; color:#ffc23a; }
+  .note-action.executed { color:#3fdf6a; }
   .note-title {
     margin: 0 0 6px;
     font-family: 'Inter', system-ui, sans-serif;
@@ -314,6 +317,13 @@
   .ed-btn:active { transform:translateY(1px); }
   .ed-btn.primary { background:linear-gradient(180deg,#2d6694 0%,#1a3a52 100%); }
   .ed-btn.danger { background:linear-gradient(180deg,#8a2a20 0%,#5a150e 100%); margin-right:auto; }
+  .action-box { background:#141618; border:1px solid #0a0c0e; border-radius:6px;
+    padding:12px; box-shadow: inset 0 2px 5px rgba(0,0,0,0.6); }
+  .action-info { font-family:'JetBrains Mono',monospace; font-size:11px; color:#ffc23a;
+    letter-spacing:0.5px; line-height:1.6; }
+  .action-info.executed { color:#3fdf6a; }
+  .action-warn { font-family:'JetBrains Mono',monospace; font-size:10px; color:#ff4030;
+    margin-top:6px; font-weight:700; }
 </style>
 </head>
 <body>
@@ -410,6 +420,17 @@
       <span class="title">Edit Note <span id="ed-num"></span></span>
       <span class="count" id="ed-close" style="cursor:pointer">✕</span>
     </div>
+    <div id="ed-action" style="display:none">
+      <label class="ed-label">Action</label>
+      <div class="action-box">
+        <div class="action-info" id="ed-action-info"></div>
+        <div class="action-warn" id="ed-action-warn" style="display:none">⚠ DATE IN THE PAST</div>
+        <div class="ed-row">
+          <button class="ed-btn" id="ed-action-dismiss">DISMISS</button>
+          <button class="ed-btn primary" id="ed-action-exec">EXECUTE</button>
+        </div>
+      </div>
+    </div>
     <label class="ed-label">Transcript · edits are re-summarized</label>
     <textarea id="ed-text"></textarea>
     <label class="ed-label">Tags</label>
@@ -431,7 +452,7 @@
 
 <script>
 // ─── Native bridge (Android WebView). All state changes come from Kotlin. ───
-const native = window.VoxNative || { toggleRecord(){}, setAutoTranscribe(){}, updateNote(){}, deleteNote(){} };
+const native = window.VoxNative || { toggleRecord(){}, setAutoTranscribe(){}, updateNote(){}, deleteNote(){}, executeAction(){}, dismissAction(){} };
 
 // VU meter
 const VU_COUNT = 32;
@@ -548,12 +569,18 @@ let notes = [];
 function esc(s) {
   return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
+function fmtActionDate(iso) {
+  const d = new Date(iso);
+  const days = ['SUN','MON','TUE','WED','THU','FRI','SAT'];
+  return `${days[d.getDay()]} ${String(d.getDate()).padStart(2,'0')}/${String(d.getMonth()+1).padStart(2,'0')} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
+}
 function noteHTML(n) {
   return `<button class="note-card" data-id="${esc(n.id || '')}"><div class="paper">
     <div class="note-meta">
       <span class="note-num">№ ${esc(n.num)}</span>
       <span class="note-date">${esc(n.date)} · ${esc(n.duration)}</span>
       ${n.topic ? `<span class="note-topic${n.needsTopicReview ? ' review' : ''}">@${esc(n.topic)}${n.needsTopicReview ? ' ?' : ''}</span>` : ''}
+      ${n.action && n.actionStatus !== 'dismissed' ? `<span class="note-action${n.actionStatus === 'executed' ? ' executed' : ''}">⚡ ${n.action.type === 'create_event' ? '📅' : '⏰'} ${esc(fmtActionDate(n.action.start))}</span>` : ''}
     </div>
     <h3 class="note-title">${esc(n.title)}</h3>
     <p class="note-text">${esc(n.text)}</p>
@@ -601,10 +628,31 @@ function openEditor(n) {
   edTopic.value = n.topic === 'inbox' ? '' : (n.topic || '');
   edTagInput.value = '';
   deleteArmed = false; edDelete.textContent = 'DELETE';
+  const box = document.getElementById('ed-action');
+  if (n.action && n.actionStatus !== 'dismissed') {
+    box.style.display = 'block';
+    const icon = n.action.type === 'create_event' ? '📅 EVENT' : '⏰ REMINDER';
+    const info = document.getElementById('ed-action-info');
+    info.textContent = `${icon} · ${n.action.title}\n${fmtActionDate(n.action.start)}${n.action.end ? ' → ' + fmtActionDate(n.action.end) : ''}`;
+    info.classList.toggle('executed', n.actionStatus === 'executed');
+    document.getElementById('ed-action-warn').style.display =
+      new Date(n.action.start) < new Date() ? 'block' : 'none';
+    document.getElementById('ed-action-exec').style.display =
+      n.actionStatus === 'proposed' ? '' : 'none';
+  } else {
+    box.style.display = 'none';
+  }
   renderChips(); renderTopicSug();
   editorOverlay.classList.add('on');
 }
 function closeEditor() { editorOverlay.classList.remove('on'); editing = null; }
+
+document.getElementById('ed-action-exec').addEventListener('click', () => {
+  if (editing) { native.executeAction(editing.id); closeEditor(); }
+});
+document.getElementById('ed-action-dismiss').addEventListener('click', () => {
+  if (editing) { native.dismissAction(editing.id); closeEditor(); }
+});
 
 function renderChips() {
   document.getElementById('ed-chips').innerHTML = edTags.length
