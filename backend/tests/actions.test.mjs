@@ -35,3 +35,23 @@ test('status: action -> proposed, null -> none', () => {
   assert.equal(nextActionStatus({ type: 'set_reminder', title: 'x', start: '2026-07-24T08:00:00+02:00', end: null }), 'proposed');
   assert.equal(nextActionStatus(null), 'none');
 });
+
+test('launch_agent passes with a registry-shaped project and a task', () => {
+  assert.deepEqual(
+    sanitizeAction({ type: 'launch_agent', project: 'enercoin', task: '  Controlla il claim  ' }),
+    { type: 'launch_agent', project: 'enercoin', task: 'Controlla il claim' },
+  );
+});
+
+test('launch_agent with a bad project or task returns null', () => {
+  for (const bad of [
+    { project: 'Enercoin', task: 'x' },
+    { project: '../etc', task: 'x' },
+    { project: 'enercoin', task: '' },
+    { project: 'enercoin', task: '--dangerously-skip-permissions x' },
+    { project: 'enercoin', task: 'a'.repeat(2001) },
+    { project: 'enercoin' },
+  ]) {
+    assert.equal(sanitizeAction({ type: 'launch_agent', ...bad }), null, JSON.stringify(bad));
+  }
+});

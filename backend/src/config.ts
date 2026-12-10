@@ -16,6 +16,10 @@ const Env = z.object({
   NEXTCLOUD_BRIDGE_TOKEN: z.string().min(16).optional(),
   NEXTCLOUD_TASK_LIST: z.string().regex(/^[A-Za-z0-9_.-]{1,80}$/).default('tasks'),
   NEXTCLOUD_BRIDGE_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(10000),
+  /** agent-router on the host. Both values must be configured before agent launches are proposed. */
+  AGENT_ROUTER_URL: z.string().url().optional(),
+  AGENT_ROUTER_TOKEN: z.string().min(16).optional(),
+  AGENT_ROUTER_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60000).default(15000),
 });
 
 export const config = Env.parse(process.env);

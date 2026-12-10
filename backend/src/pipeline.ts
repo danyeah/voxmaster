@@ -5,6 +5,7 @@ import { config } from './config.js';
 import { db, INBOX_TOPIC_ID, NoteRow, TopicRow } from './db.js';
 import { analyze, embed, transcribe } from './clients.js';
 import { nextActionStatus } from './actions.js';
+import { routeTranscript } from './routerClient.js';
 
 export function cosine(a: number[], b: number[]): number {
   if (a.length === 0 || a.length !== b.length) return 0;
@@ -68,6 +69,8 @@ export async function processNote(
   ).map((t) => t.name);
 
   const analysis = await analyze(transcript, existingTopics);
+  // A request for work on a known project outranks whatever the generic analysis proposed.
+  const action = (await routeTranscript(transcript)) ?? analysis.action;
   const { topicId, needsReview } = await resolveTopic(analysis.topic);
   const [noteEmbedding] = await embed([`${analysis.summary}\n${transcript}`]);
 
@@ -84,8 +87,8 @@ export async function processNote(
     id, durationSec, transcript, analysis.summary, analysis.intent, topicId,
     needsReview ? 1 : 0, JSON.stringify(analysis.tags), JSON.stringify(noteEmbedding),
     audioPath, deviceId,
-    analysis.action ? JSON.stringify(analysis.action) : null,
-    nextActionStatus(analysis.action), analysis.action ? 1 : 0
+    action ? JSON.stringify(action) : null,
+    nextActionStatus(action), action ? 1 : 0
   );
 
   return db.prepare(`SELECT * FROM notes WHERE id = ?`).get(id) as NoteRow;

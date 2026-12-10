@@ -18,10 +18,20 @@ const TaskActionSchema = z.object({
   due: DueSchema.nullable().default(null),
 });
 
-const ActionSchema = z.discriminatedUnion('type', [TimedActionSchema, TaskActionSchema]);
+/** `task` becomes one argv element of the agent: it must never look like a command-line flag. */
+const LaunchAgentActionSchema = z.object({
+  type: z.literal('launch_agent'),
+  project: z.string().regex(/^[a-z0-9-]{1,32}$/),
+  task: z.string().trim().min(1).max(2000),
+});
+
+const ActionSchema = z
+  .discriminatedUnion('type', [TimedActionSchema, TaskActionSchema, LaunchAgentActionSchema])
+  .refine((action) => action.type !== 'launch_agent' || !action.task.startsWith('-'), 'task must not start with "-"');
 
 export type Action = z.infer<typeof ActionSchema>;
 export type TaskAction = z.infer<typeof TaskActionSchema>;
+export type LaunchAgentAction = z.infer<typeof LaunchAgentActionSchema>;
 
 /** LLM output is untrusted: anything that doesn't validate becomes null (plain note). */
 export function sanitizeAction(raw: unknown): Action | null {

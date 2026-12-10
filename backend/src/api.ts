@@ -9,6 +9,7 @@ import { embed, reanalyzeText } from './clients.js';
 import { nextActionStatus, sanitizeAction } from './actions.js';
 import { cosine, processNote } from './pipeline.js';
 import { deliverTask, queueTaskDelivery, taskDeliveryView } from './taskDelivery.js';
+import { launchAgent, routeTranscript, routerEnabled } from './routerClient.js';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 100 * 1024 * 1024 } });
 
@@ -159,9 +160,10 @@ app.patch('/notes/:id', async (req, res) => {
     // Hand-edited transcript → regenerate summary AND action (spec: fresh confirmation)
     if (typeof summary !== 'string' && newTranscript !== row.transcript) {
       const re = await reanalyzeText(newTranscript);
+      const reAction = (await routeTranscript(newTranscript)) ?? re.action;
       newSummary = re.summary;
-      newAction = re.action ? JSON.stringify(re.action) : null;
-      newActionStatus = nextActionStatus(re.action);
+      newAction = reAction ? JSON.stringify(reAction) : null;
+      newActionStatus = nextActionStatus(reAction);
       newActionRevision += 1;
       newIntent = re.intent;
     }
