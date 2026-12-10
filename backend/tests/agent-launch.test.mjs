@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 // Stub agent-router: started before the backend modules read their config.
-const stub = { mode: 'ok', calls: [] };
+const stub = { mode: 'ok', calls: [], onLaunch: null };
 const router = createServer((req, res) => {
   let raw = '';
   req.on('data', (c) => { raw += c; });
@@ -23,7 +23,7 @@ const router = createServer((req, res) => {
       return send(200, { match: body.text.includes('enercoin') ? { project: 'enercoin', task: 'Check the claim' } : null });
     }
     if (req.url === '/launch') {
-      return send(201, { terminal: 't9', name: `${body.project}-abc123`, project: body.project });
+      return void Promise.resolve(stub.onLaunch?.()).then(() => send(201, { terminal: 't9', name: `${body.project}-abc123`, project: body.project }));
     }
     send(404, { error: 'not found' });
   });
@@ -167,4 +167,19 @@ test('PATCH action_status=dismissed still dismisses a launch_agent note', async 
   });
   assert.equal(res.status, 200);
   assert.equal(statusOf('a6'), 'dismissed');
+});
+
+test('a launch that races a note edit answers 409 with the agent and leaves the note proposed', async () => {
+  insertNote('a7', agentAction, 'proposed', 1);
+  stub.onLaunch = () => db.prepare(`UPDATE notes SET action_revision = action_revision + 1 WHERE id = 'a7'`).run();
+  try {
+    const res = await launch('a7');
+    assert.equal(res.status, 409);
+    const body = await res.json();
+    assert.match(body.error, /note changed while the agent was starting/);
+    assert.deepEqual(body.agent, { terminal: 't9', name: 'enercoin-abc123', project: 'enercoin' });
+    assert.equal(statusOf('a7'), 'proposed');
+  } finally {
+    stub.onLaunch = null;
+  }
 });

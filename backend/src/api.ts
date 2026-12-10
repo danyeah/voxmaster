@@ -280,14 +280,19 @@ app.post('/notes/:id/actions/launch', async (req, res) => {
 
     let agent;
     try {
+      // Concurrent requests for the same note share one key: agent-router dedupes by key, so the agent starts once.
       agent = await launchAgent(action.project, action.task, `voxnotes:${row.id}:${row.action_revision}`);
     } catch (e) {
       console.error('[POST /notes/:id/actions/launch] launch failed:', e);
       return res.status(502).json({ error: 'agent launch failed', detail: e instanceof Error ? e.message : String(e) });
     }
 
-    db.prepare(`UPDATE notes SET action_status = 'executed' WHERE id = ? AND action_revision = ?`)
+    const result = db.prepare(`UPDATE notes SET action_status = 'executed' WHERE id = ? AND action_revision = ?`)
       .run(row.id, row.action_revision);
+    if (result.changes === 0) {
+      console.error(`[POST /notes/:id/actions/launch] agent ${agent.name} started for note ${row.id} revision ${row.action_revision}, but the note changed meanwhile`);
+      return res.status(409).json({ error: 'note changed while the agent was starting; the agent is running', agent });
+    }
     const updated = db.prepare(`SELECT * FROM notes WHERE id = ?`).get(row.id) as NoteRow;
     res.status(201).json({ ...listNotes([updated])[0], agent });
   } catch (e) {
