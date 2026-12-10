@@ -1,8 +1,8 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { Launcher, buildHcArgs, terminalName } from '../dist/launch.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'agent-router-launch-'));
@@ -74,8 +74,10 @@ test('a failed spawn is not recorded, so the same key can be retried', async () 
     if (fail) throw new Error('hc exited 1');
     return okRunner(calls)(args);
   };
-  const launcher = new Launcher({ stateFile: stateFile(), agentBin: '/bin/claude', run });
+  const file = stateFile();
+  const launcher = new Launcher({ stateFile: file, agentBin: '/bin/claude', run });
   await assert.rejects(launcher.launch(project, 'do it', 'k'), /hc exited 1/);
+  assert.equal(existsSync(file), false);
   fail = false;
   assert.equal((await launcher.launch(project, 'do it', 'k')).created, true);
 });
@@ -87,3 +89,34 @@ test('an hc error object or a reply without an address is a failure', async () =
   const odd = new Launcher({ stateFile: stateFile(), agentBin: '/bin/claude', run: async () => '{}' });
   await assert.rejects(odd.launch(project, 'do it', 'k2'), /unexpected hc output/);
 });
+
+for (const key of ['constructor', 'toString', 'hasOwnProperty', '__proto__']) {
+  test(`prototype-like key "${key}" launches once and is persisted`, async () => {
+    const calls = [];
+    const file = stateFile();
+    const first = new Launcher({ stateFile: file, agentBin: '/bin/claude', run: okRunner(calls) });
+    const a = await first.launch(project, 'do it', key);
+    assert.equal(a.created, true);
+    assert.match(a.result.terminal, /^t\d+$/);
+    assert.deepEqual(a.result, { terminal: a.result.terminal, name: terminalName('enercoin', key), project: 'enercoin' });
+
+    const second = new Launcher({ stateFile: file, agentBin: '/bin/claude', run: okRunner(calls) });
+    const b = await second.launch(project, 'do it', key);
+    assert.equal(b.created, false);
+    assert.deepEqual(b.result, a.result);
+    assert.equal(calls.length, 1);
+  });
+}
+
+for (const [label, content] of [['truncated JSON', '{ not json'], ['null', 'null'], ['array', '[]']]) {
+  test(`a corrupt state file (${label}) fails closed without spawning or rewriting it`, async () => {
+    const calls = [];
+    const file = stateFile();
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, content);
+    const launcher = new Launcher({ stateFile: file, agentBin: '/bin/claude', run: okRunner(calls) });
+    await assert.rejects(launcher.launch(project, 'do it', 'k'), /launch state file is corrupt/);
+    assert.equal(calls.length, 0);
+    assert.equal(readFileSync(file, 'utf8'), content);
+  });
+}

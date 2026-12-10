@@ -76,7 +76,7 @@ export class Launcher {
 
   private async launchOnce(project: Project, task: string, key: string) {
     const state = this.readState();
-    const known = state[key];
+    const known = state.get(key);
     if (known) return { result: known, created: false };
 
     const name = terminalName(project.id, key);
@@ -84,20 +84,32 @@ export class Launcher {
       buildHcArgs({ name, cwd: project.cwd, projectId: project.id, agentBin: this.opts.agentBin, task }),
     );
     const result: LaunchResult = { terminal: parseHcOutput(stdout), name, project: project.id };
-    state[key] = result;
+    state.set(key, result);
+    // If this write fails after a successful spawn, the key stays unrecorded. A retry then reuses the
+    // same --name, which herdr-core refuses while that terminal is live: the caller gets an error, never
+    // a duplicate agent.
     this.writeState(state);
     return { result, created: true };
   }
 
-  private readState(): Record<string, LaunchResult> {
-    if (!existsSync(this.opts.stateFile)) return {};
-    return JSON.parse(readFileSync(this.opts.stateFile, 'utf8')) as Record<string, LaunchResult>;
+  /** Fails closed: a corrupt state file is never reset, overwritten or bypassed by spawning. */
+  private readState(): Map<string, LaunchResult> {
+    if (!existsSync(this.opts.stateFile)) return new Map();
+    const corrupt = () => new Error(`launch state file is corrupt: ${this.opts.stateFile}`);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(readFileSync(this.opts.stateFile, 'utf8'));
+    } catch {
+      throw corrupt();
+    }
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) throw corrupt();
+    return new Map(Object.entries(parsed as Record<string, LaunchResult>));
   }
 
-  private writeState(state: Record<string, LaunchResult>): void {
+  private writeState(state: Map<string, LaunchResult>): void {
     mkdirSync(dirname(this.opts.stateFile), { recursive: true });
     const tmp = `${this.opts.stateFile}.tmp`;
-    writeFileSync(tmp, JSON.stringify(state, null, 2));
+    writeFileSync(tmp, JSON.stringify(Object.fromEntries(state), null, 2));
     renameSync(tmp, this.opts.stateFile);
   }
 }
