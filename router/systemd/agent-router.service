@@ -1,0 +1,14 @@
+[Unit]
+Description=agent-router (voice note -> herdr-core agent)
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/voxmaster/router
+EnvironmentFile=%h/voxmaster/router/.env
+ExecStart=/home/server/.local/bin/node dist/index.js
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
