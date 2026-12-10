@@ -232,7 +232,7 @@ app.patch('/notes/:id', async (req, res) => {
   }
 });
 
-/** Explicit user confirmation is the only path that can create a Nextcloud task. */
+/** Explicit user confirmation is the only path that can create a Hermes kanban task. */
 app.post('/notes/:id/actions/confirm', async (req, res) => {
   try {
     const row = db.prepare(`SELECT * FROM notes WHERE id = ?`).get(req.params.id) as NoteRow | undefined;

@@ -3,19 +3,17 @@ import { config } from './config.js';
 import { Action, TaskAction } from './actions.js';
 import { db, NoteRow, TaskDeliveryRow } from './db.js';
 
+/** Board, assignee and source are fixed by the bridge; VoxNotes cannot choose them. */
 export interface BridgeTaskPayload {
   title: string;
   due: string | null;
   notes: string;
-  project: 'VoxNotes';
-  list: string;
 }
 
 interface BridgeResponse {
   ok?: boolean;
-  idempotent?: boolean;
   uid?: string;
-  caldav_url?: string;
+  url?: string;
   status?: string | number;
   error?: string;
 }
@@ -45,14 +43,12 @@ export function taskIdempotencyKey(noteId: string, revision: number): string {
 }
 
 export function buildTaskPayload(row: NoteRow, action: TaskAction): BridgeTaskPayload {
-  // Keep the full transcript in VoxNotes; Nextcloud receives only useful source context.
+  // Keep the full transcript in VoxNotes; the kanban card receives only useful source context.
   const source = `VoxNotes note ${row.id}\n${row.summary.trim()}`.slice(0, 5000);
   return {
     title: action.title.trim(),
     due: action.due,
     notes: source,
-    project: 'VoxNotes',
-    list: config.NEXTCLOUD_TASK_LIST,
   };
 }
 
@@ -81,8 +77,8 @@ export function taskDeliveryView(noteId: string, revision: number): TaskDelivery
 }
 
 function bridgeConfigurationError(): string | null {
-  if (!config.NEXTCLOUD_BRIDGE_URL || !config.NEXTCLOUD_BRIDGE_TOKEN) {
-    return 'Nextcloud task delivery is not configured';
+  if (!config.TASK_BRIDGE_URL || !config.TASK_BRIDGE_TOKEN) {
+    return 'Hermes task delivery is not configured';
   }
   return null;
 }
@@ -90,13 +86,13 @@ function bridgeConfigurationError(): string | null {
 async function createBridgeTask(payload: BridgeTaskPayload, idempotencyKey: string): Promise<BridgeResponse> {
   const configurationError = bridgeConfigurationError();
   if (configurationError) throw new Error(configurationError);
-  const signal = AbortSignal.timeout(config.NEXTCLOUD_BRIDGE_TIMEOUT_MS);
+  const signal = AbortSignal.timeout(config.TASK_BRIDGE_TIMEOUT_MS);
   let response: Response;
   try {
-    response = await fetch(`${config.NEXTCLOUD_BRIDGE_URL!.replace(/\/$/, '')}/tasks`, {
+    response = await fetch(`${config.TASK_BRIDGE_URL!.replace(/\/$/, '')}/tasks`, {
       method: 'POST',
       headers: {
-        'Authorization': `Bearer ${config.NEXTCLOUD_BRIDGE_TOKEN}`,
+        'Authorization': `Bearer ${config.TASK_BRIDGE_TOKEN}`,
         'Content-Type': 'application/json',
         'Idempotency-Key': idempotencyKey,
       },
@@ -104,13 +100,13 @@ async function createBridgeTask(payload: BridgeTaskPayload, idempotencyKey: stri
       signal,
     });
   } catch {
-    throw new Error('Nextcloud bridge did not respond; retry is safe');
+    throw new Error('Hermes task bridge did not respond; retry is safe');
   }
 
   let body: BridgeResponse = {};
   try { body = await response.json() as BridgeResponse; } catch { /* response is invalid */ }
   if (!response.ok || !body.ok || !body.uid) {
-    throw new Error(body.error || `Nextcloud bridge rejected task delivery (HTTP ${response.status})`);
+    throw new Error(body.error || `Hermes task bridge rejected task delivery (HTTP ${response.status})`);
   }
   return body;
 }
@@ -169,7 +165,7 @@ export async function deliverTask(noteId: string, revision: number): Promise<Tas
          SET state = 'created', remote_uid = ?, remote_url = ?, bridge_status = ?,
              last_error = NULL, updated_at = datetime('now')
          WHERE id = ?`
-      ).run(result.uid, result.caldav_url ?? null, String(result.status ?? ''), delivery.id);
+      ).run(result.uid, result.url ?? null, String(result.status ?? ''), delivery.id);
       db.prepare(
         `UPDATE notes SET action_status = 'created'
          WHERE id = ? AND action_revision = ?`
