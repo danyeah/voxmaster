@@ -1,0 +1,103 @@
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { Project } from './registry.js';
+
+export interface LaunchResult {
+  terminal: string;
+  name: string;
+  project: string;
+}
+
+/** Runs herdr-core with an argument array and resolves with its stdout. */
+export type HcRunner = (args: string[]) => Promise<string>;
+
+/** `hc run --name` allows 1-32 of a-z 0-9 - _ : project id (max 25) + '-' + 6 hex. */
+export function terminalName(projectId: string, key: string): string {
+  const hash = createHash('sha256').update(key).digest('hex').slice(0, 6);
+  return `${projectId.slice(0, 25)}-${hash}`;
+}
+
+export function buildHcArgs(p: {
+  name: string;
+  cwd: string;
+  projectId: string;
+  agentBin: string;
+  task: string;
+}): string[] {
+  return [
+    'run', '--bg', '--json', '--no-parent', '--keep',
+    '--name', p.name, '--cwd', p.cwd,
+    '--label', `project=${p.projectId}`, '--label', 'source=agent-router',
+    '--', p.agentBin, p.task,
+  ];
+}
+
+/** No shell: the task reaches the agent as a single argv element. */
+export function execHc(hcBin: string): HcRunner {
+  return (args) =>
+    new Promise((resolve, reject) => {
+      execFile(hcBin, args, { timeout: 20000, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
+        if (error) {
+          const detail = (stdout || stderr || error.message).toString().trim().slice(0, 500);
+          return reject(new Error(`herdr-core failed: ${detail}`));
+        }
+        resolve(stdout.toString());
+      });
+    });
+}
+
+function parseHcOutput(stdout: string): string {
+  let parsed: { address?: unknown; error?: { message?: unknown } };
+  try {
+    parsed = JSON.parse(stdout);
+  } catch {
+    throw new Error(`unexpected hc output: ${stdout.slice(0, 200)}`);
+  }
+  if (parsed.error) throw new Error(`herdr-core failed: ${String(parsed.error.message ?? 'unknown error')}`);
+  if (typeof parsed.address !== 'string' || !parsed.address) {
+    throw new Error(`unexpected hc output: ${stdout.slice(0, 200)}`);
+  }
+  return parsed.address;
+}
+
+export class Launcher {
+  private chain: Promise<unknown> = Promise.resolve();
+
+  constructor(private readonly opts: { stateFile: string; agentBin: string; run: HcRunner }) {}
+
+  /** Serialised in-process so concurrent requests with one key spawn a single terminal. */
+  launch(project: Project, task: string, key: string): Promise<{ result: LaunchResult; created: boolean }> {
+    const next = this.chain.then(() => this.launchOnce(project, task, key));
+    this.chain = next.catch(() => undefined);
+    return next;
+  }
+
+  private async launchOnce(project: Project, task: string, key: string) {
+    const state = this.readState();
+    const known = state[key];
+    if (known) return { result: known, created: false };
+
+    const name = terminalName(project.id, key);
+    const stdout = await this.opts.run(
+      buildHcArgs({ name, cwd: project.cwd, projectId: project.id, agentBin: this.opts.agentBin, task }),
+    );
+    const result: LaunchResult = { terminal: parseHcOutput(stdout), name, project: project.id };
+    state[key] = result;
+    this.writeState(state);
+    return { result, created: true };
+  }
+
+  private readState(): Record<string, LaunchResult> {
+    if (!existsSync(this.opts.stateFile)) return {};
+    return JSON.parse(readFileSync(this.opts.stateFile, 'utf8')) as Record<string, LaunchResult>;
+  }
+
+  private writeState(state: Record<string, LaunchResult>): void {
+    mkdirSync(dirname(this.opts.stateFile), { recursive: true });
+    const tmp = `${this.opts.stateFile}.tmp`;
+    writeFileSync(tmp, JSON.stringify(state, null, 2));
+    renameSync(tmp, this.opts.stateFile);
+  }
+}
