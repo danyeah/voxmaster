@@ -9,7 +9,8 @@ import { embed, reanalyzeText } from './clients.js';
 import { nextActionStatus, sanitizeAction } from './actions.js';
 import { cosine, processNote } from './pipeline.js';
 import { deliverTask, queueTaskDelivery, taskDeliveryView } from './taskDelivery.js';
-import { launchAgent, routeTranscript, routerEnabled } from './routerClient.js';
+import { z } from 'zod';
+import { RouterHttpError, launchAgent, listProjects, routeTranscript, routerEnabled, setProjectAliases } from './routerClient.js';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 100 * 1024 * 1024 } });
 
@@ -302,6 +303,44 @@ app.post('/notes/:id/actions/launch', async (req, res) => {
   } catch (e) {
     console.error('[POST /notes/:id/actions/launch]', e);
     res.status(500).json({ error: 'agent launch failed' });
+  }
+});
+
+// ─── Project aliases (agent-router registry) ───
+// The registry file lives on the host and only the router writes it; this API only relays.
+// Router 400/404 keep their status and message; anything else from the router is a 502.
+
+function routerFailure(res: express.Response, where: string, e: unknown) {
+  if (e instanceof RouterHttpError) {
+    if (e.status === 400 || e.status === 404) return res.status(e.status).json({ error: e.routerError });
+    console.error(`[${where}] router error:`, e);
+    return res.status(502).json({ error: `agent router error: ${e.routerError}` });
+  }
+  console.error(`[${where}] router unreachable:`, e);
+  return res.status(502).json({ error: 'agent router unreachable' });
+}
+
+const ProjectIdParam = z.string().regex(/^[a-z0-9-]{1,32}$/);
+const AliasesPatch = z.object({ aliases: z.array(z.string()) }).strict();
+
+app.get('/projects', async (_req, res) => {
+  if (!routerEnabled()) return res.status(503).json({ error: 'agent router is not configured' });
+  try {
+    res.json(await listProjects());
+  } catch (e) {
+    routerFailure(res, 'GET /projects', e);
+  }
+});
+
+app.patch('/projects/:id', async (req, res) => {
+  const id = ProjectIdParam.safeParse(req.params.id);
+  const body = AliasesPatch.safeParse(req.body);
+  if (!id.success || !body.success) return res.status(400).json({ error: 'body must be { aliases: string[] }' });
+  if (!routerEnabled()) return res.status(503).json({ error: 'agent router is not configured' });
+  try {
+    res.json(await setProjectAliases(id.data, body.data.aliases));
+  } catch (e) {
+    routerFailure(res, 'PATCH /projects/:id', e);
   }
 });
 

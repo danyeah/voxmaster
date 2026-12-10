@@ -9,26 +9,51 @@ const AgentLaunchSchema = z.object({
 });
 export type AgentLaunch = z.infer<typeof AgentLaunchSchema>;
 
+const ProjectSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  aliases: z.array(z.string()),
+});
+export type RouterProject = z.infer<typeof ProjectSchema>;
+
 const ROUTE_TEXT_MAX = 4000;
 
 export function routerEnabled(): boolean {
   return Boolean(config.AGENT_ROUTER_URL && config.AGENT_ROUTER_TOKEN);
 }
 
-async function post(path: string, body: unknown): Promise<unknown> {
+/** The router answered with an HTTP error; the status and the router's `error` text are kept for callers that relay them. */
+export class RouterHttpError extends Error {
+  constructor(readonly status: number, readonly routerError: string, body: string) {
+    super(`agent-router HTTP ${status}: ${body.slice(0, 300)}`);
+  }
+}
+
+async function call(method: 'GET' | 'POST' | 'PUT', path: string, body?: unknown): Promise<unknown> {
   const res = await fetch(new URL(path, config.AGENT_ROUTER_URL), {
-    method: 'POST',
+    method,
     headers: {
-      'Content-Type': 'application/json',
+      ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
       Authorization: `Bearer ${config.AGENT_ROUTER_TOKEN}`,
     },
-    body: JSON.stringify(body),
+    body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(config.AGENT_ROUTER_TIMEOUT_MS),
   });
   const text = await res.text();
-  if (!res.ok) throw new Error(`agent-router HTTP ${res.status}: ${text.slice(0, 300)}`);
+  if (!res.ok) {
+    let routerError = `HTTP ${res.status}`;
+    try {
+      const parsed = JSON.parse(text) as { error?: unknown };
+      if (typeof parsed.error === 'string') routerError = parsed.error;
+    } catch {
+      // Non-JSON error body: keep the status text.
+    }
+    throw new RouterHttpError(res.status, routerError, text);
+  }
   return JSON.parse(text);
 }
+
+const post = (path: string, body: unknown) => call('POST', path, body);
 
 /**
  * Asks the router whether the transcript is a request for work on a known project.
@@ -52,4 +77,15 @@ export async function routeTranscript(transcript: string): Promise<LaunchAgentAc
 /** Starts the agent. Throws on any failure; the same key is safe to retry. */
 export async function launchAgent(project: string, task: string, key: string): Promise<AgentLaunch> {
   return AgentLaunchSchema.parse(await post('/launch', { project, task, key }));
+}
+
+/** Registry projects as the router exposes them (no working directory). Throws on any failure. */
+export async function listProjects(): Promise<RouterProject[]> {
+  return z.object({ projects: z.array(ProjectSchema) }).parse(await call('GET', '/projects')).projects;
+}
+
+/** Replaces one project's aliases; the router normalises and validates them. Throws on any failure. */
+export async function setProjectAliases(id: string, aliases: string[]): Promise<RouterProject> {
+  const body = await call('PUT', `/projects/${encodeURIComponent(id)}/aliases`, { aliases });
+  return z.object({ project: ProjectSchema }).parse(body).project;
 }
