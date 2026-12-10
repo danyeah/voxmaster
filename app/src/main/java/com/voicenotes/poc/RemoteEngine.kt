@@ -8,6 +8,7 @@ import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 
 /**
  * Thin client for voxnotes-api on the homeserver. The whole pipeline
@@ -67,16 +68,18 @@ class RemoteEngine {
      * HttpURLConnection rejects PATCH as a method.
      */
     fun updateNote(id: String, body: JSONObject): Result<JSONObject> = runCatching {
-        val conn = open("$API_BASE/notes/$id", "POST", PROCESS_TIMEOUT_MS).apply {
-            setRequestProperty("Content-Type", "application/json")
-            setRequestProperty("X-HTTP-Method-Override", "PATCH")
-        }
-        try {
-            conn.outputStream.use { it.write(body.toString().toByteArray()) }
-            JSONObject(readBody(conn))
-        } finally {
-            conn.disconnect()
-        }
+        patch("$API_BASE/notes/$id", body, PROCESS_TIMEOUT_MS)
+    }
+
+    /** Work projects known to agent-router (id, name, aliases), relayed by the backend. */
+    fun fetchProjects(): Result<JSONArray> = runCatching {
+        JSONArray(httpGet("$API_BASE/projects", ROUTER_TIMEOUT_MS))
+    }
+
+    /** Replaces a project's aliases; the router normalises them and returns the stored project. */
+    fun updateProjectAliases(id: String, aliases: JSONArray): Result<JSONObject> = runCatching {
+        val path = URLEncoder.encode(id, "UTF-8")
+        patch("$API_BASE/projects/$path", JSONObject().put("aliases", aliases), ROUTER_TIMEOUT_MS)
     }
 
     /** Starts the agent proposed on this note. The server marks the action executed itself. */
@@ -121,13 +124,30 @@ class RemoteEngine {
         val code = conn.responseCode
         val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
             ?.bufferedReader()?.readText().orEmpty()
-        if (code !in 200..299) throw IOException("HTTP $code from ${conn.url}: ${body.take(300)}")
+        if (code !in 200..299) {
+            val apiError = runCatching { JSONObject(body).optString("error") }.getOrNull()?.ifEmpty { null }
+            throw ApiException(code, apiError, "HTTP $code from ${conn.url}: ${body.take(300)}")
+        }
         return body
     }
 
-    private fun httpGet(url: String): String {
-        val conn = open(url, "GET", CONNECT_TIMEOUT_MS)
+    private fun httpGet(url: String, readTimeoutMs: Int = CONNECT_TIMEOUT_MS): String {
+        val conn = open(url, "GET", readTimeoutMs)
         return try { readBody(conn) } finally { conn.disconnect() }
+    }
+
+    /** PATCH via POST + override header: HttpURLConnection rejects PATCH as a method. */
+    private fun patch(url: String, body: JSONObject, readTimeoutMs: Int): JSONObject {
+        val conn = open(url, "POST", readTimeoutMs).apply {
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("X-HTTP-Method-Override", "PATCH")
+        }
+        try {
+            conn.outputStream.use { it.write(body.toString().toByteArray()) }
+            return JSONObject(readBody(conn))
+        } finally {
+            conn.disconnect()
+        }
     }
 
     companion object {
@@ -139,5 +159,10 @@ class RemoteEngine {
         private const val CONNECT_TIMEOUT_MS = 5_000
         private const val PROCESS_TIMEOUT_MS = 300_000
         private const val LAUNCH_TIMEOUT_MS = 30_000
+        /** Above the backend's own 15 s timeout towards agent-router, so its 502 reaches the UI. */
+        private const val ROUTER_TIMEOUT_MS = 20_000
     }
 }
+
+/** Non-2xx answer from voxnotes-api; [apiError] is the JSON `error` field when there is one. */
+class ApiException(val code: Int, val apiError: String?, message: String) : IOException(message)

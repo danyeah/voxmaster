@@ -324,6 +324,8 @@
   .action-info.executed { color:#3fdf6a; }
   .action-warn { font-family:'JetBrains Mono',monospace; font-size:10px; color:#ff4030;
     margin-top:6px; font-weight:700; }
+  /* aliases keep the spelling they were saved with (tags are lowercase by design) */
+  #pj-list .tag, #pj-chips .tag { text-transform:none; }
 </style>
 </head>
 <body>
@@ -407,7 +409,10 @@
   <div class="notes brushed-dark">
     <div class="steel-plate">
       <span class="title">Transcribed Recordings</span>
-      <span class="count" id="notes-count">0 · 0min</span>
+      <span style="display:flex; align-items:center; gap:12px">
+        <span class="count" id="notes-count">0 · 0min</span>
+        <span class="count" id="open-projects" style="cursor:pointer; padding:6px 0">PROJECTS ▸</span>
+      </span>
     </div>
     <div id="notes-list"></div>
     <div class="footer-engraved">━━ END OF SPOOL ━━</div>
@@ -450,9 +455,35 @@
   </div>
 </div>
 
+<!-- Project aliases: how Whisper may spell each work project. id, name and folder stay server-side. -->
+<div class="editor-overlay" id="proj-overlay">
+  <div class="editor brushed-dark">
+    <div class="steel-plate">
+      <span class="title" id="pj-title">Projects</span>
+      <span class="count" id="pj-close" style="cursor:pointer">✕</span>
+    </div>
+    <div class="action-box" id="pj-error" style="display:none">
+      <div class="action-warn" id="pj-error-msg"></div>
+    </div>
+    <div id="pj-list"></div>
+    <div id="pj-edit" style="display:none">
+      <label class="ed-label">Aliases · spellings Whisper may produce</label>
+      <div class="ed-chips" id="pj-chips"></div>
+      <div class="ed-row">
+        <input id="pj-input" placeholder="add alias…" autocomplete="off" maxlength="80">
+        <button class="ed-btn" id="pj-add">+</button>
+      </div>
+      <div class="ed-actions">
+        <button class="ed-btn" id="pj-back" style="margin-right:auto">BACK</button>
+        <button class="ed-btn primary" id="pj-save">SAVE</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <script>
 // ─── Native bridge (Android WebView). All state changes come from Kotlin. ───
-const native = window.VoxNative || { toggleRecord(){}, setAutoTranscribe(){}, updateNote(){}, deleteNote(){}, executeAction(){}, dismissAction(){} };
+const native = window.VoxNative || { toggleRecord(){}, setAutoTranscribe(){}, updateNote(){}, deleteNote(){}, executeAction(){}, dismissAction(){}, openProjects(){}, saveAliases(){} };
 
 // VU meter
 const VU_COUNT = 32;
@@ -717,6 +748,97 @@ edDelete.addEventListener('click', () => {
   native.deleteNote(editing.id);
   closeEditor();
 });
+
+// ─── Project aliases ───
+// The list comes from agent-router through the backend; only aliases are editable here.
+const projOverlay = document.getElementById('proj-overlay');
+const pjList = document.getElementById('pj-list');
+const pjEdit = document.getElementById('pj-edit');
+const pjError = document.getElementById('pj-error');
+const pjInput = document.getElementById('pj-input');
+let projects = [], pjEditing = null, pjAliases = [];
+
+function pjShow(view) {
+  pjList.style.display = view === 'list' ? '' : 'none';
+  pjEdit.style.display = view === 'edit' ? '' : 'none';
+  pjError.style.display = view === 'error' ? '' : 'none';
+}
+function openProjects() {
+  projects = []; pjEditing = null;
+  document.getElementById('pj-title').textContent = 'Projects';
+  pjList.innerHTML = '<span class="ed-empty">loading…</span>';
+  pjShow('list');
+  projOverlay.classList.add('on');
+  native.openProjects();
+}
+function closeProjects() { projOverlay.classList.remove('on'); pjEditing = null; }
+
+function uiProjects(arr) { projects = arr; if (!pjEditing) renderProjects(); }
+function uiProjectsError(msg) {
+  document.getElementById('pj-error-msg').textContent = '⚠ ' + String(msg).toUpperCase();
+  pjShow('error');
+}
+function uiProjectSaved(p) {
+  projects = projects.map(x => x.id === p.id ? p : x);
+  renderProjects();
+}
+
+function renderProjects() {
+  pjEditing = null;
+  document.getElementById('pj-title').textContent = 'Projects';
+  pjList.innerHTML = projects.length
+    ? projects.map(p => `<button class="note-card" data-pid="${esc(p.id)}"><div class="paper">
+        <div class="note-meta">
+          <span class="note-num">${esc(p.id)}</span>
+          <span class="note-date">${p.aliases.length} alias${p.aliases.length === 1 ? '' : 'es'}</span>
+        </div>
+        <h3 class="note-title">${esc(p.name)}</h3>
+        <div class="note-tags">${p.aliases.map(a => `<span class="tag">${esc(a)}</span>`).join('')}</div>
+      </div></button>`).join('')
+    : '<span class="ed-empty">no projects</span>';
+  pjShow('list');
+}
+pjList.addEventListener('click', e => {
+  const card = e.target.closest('[data-pid]');
+  const p = card && projects.find(x => x.id === card.dataset.pid);
+  if (!p) return;
+  pjEditing = p;
+  pjAliases = [...p.aliases];
+  pjInput.value = '';
+  document.getElementById('pj-title').textContent = p.name;
+  renderAliasChips();
+  pjShow('edit');
+});
+
+function renderAliasChips() {
+  document.getElementById('pj-chips').innerHTML = pjAliases.length
+    ? pjAliases.map((a, i) => `<span class="tag">${esc(a)}<b data-i="${i}">×</b></span>`).join('')
+    : '<span class="ed-empty">no aliases</span>';
+}
+document.getElementById('pj-chips').addEventListener('click', e => {
+  const b = e.target.closest('b[data-i]');
+  if (!b) return;
+  pjAliases.splice(Number(b.dataset.i), 1);
+  renderAliasChips();
+});
+// Same rules as the router (which stays authoritative): trim, skip empty and case-insensitive duplicates.
+function addAlias() {
+  const a = pjInput.value.trim();
+  if (a && !pjAliases.some(x => x.toLowerCase() === a.toLowerCase())) { pjAliases.push(a); renderAliasChips(); }
+  pjInput.value = '';
+}
+document.getElementById('pj-add').addEventListener('click', addAlias);
+pjInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addAlias(); } });
+
+document.getElementById('pj-save').addEventListener('click', () => {
+  if (!pjEditing) return;
+  addAlias(); // a typed but un-added alias is saved too
+  native.saveAliases(pjEditing.id, JSON.stringify({ aliases: pjAliases }));
+});
+document.getElementById('pj-back').addEventListener('click', renderProjects);
+document.getElementById('pj-close').addEventListener('click', closeProjects);
+document.getElementById('open-projects').addEventListener('click', openProjects);
+projOverlay.addEventListener('click', e => { if (e.target === projOverlay) closeProjects(); });
 
 renderNotes(); setVU(0, false);
 </script>

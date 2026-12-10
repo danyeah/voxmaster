@@ -19,7 +19,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 
 class MainActivity : AppCompatActivity() {
 
@@ -164,6 +166,41 @@ class MainActivity : AppCompatActivity() {
                 )
             }
         }
+
+        @JavascriptInterface
+        fun openProjects() {
+            lifecycleScope.launch {
+                val result = withContext(Dispatchers.IO) { engine.fetchProjects() }
+                result.fold(
+                    onSuccess = { js("uiProjects($it)") },
+                    onFailure = { js("uiProjectsError(${JSONObject.quote(apiMessage(it))})") }
+                )
+            }
+        }
+
+        @JavascriptInterface
+        fun saveAliases(id: String, json: String) {
+            lifecycleScope.launch {
+                js("uiBusy(true)")
+                val result = withContext(Dispatchers.IO) {
+                    runCatching { JSONObject(json).getJSONArray("aliases") }.mapCatching { aliases ->
+                        engine.updateProjectAliases(id, aliases).getOrThrow()
+                    }
+                }
+                js("uiBusy(false)")
+                result.fold(
+                    onSuccess = { js("uiProjectSaved($it)"); toast("✅ Aliases saved") },
+                    onFailure = { toast("❌ ${apiMessage(it)}") }
+                )
+            }
+        }
+    }
+
+    /** The backend's own error text when it sent one ("agent router is not configured", ...). */
+    private fun apiMessage(e: Throwable): String = when (e) {
+        is ApiException -> e.apiError ?: e.message.orEmpty()
+        is IOException -> "voxnotes server unreachable"
+        else -> e.message ?: e.toString()
     }
 
     private fun js(call: String) {
