@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import express from 'express';
 import { z } from 'zod';
 import { LaunchResult } from './launch.js';
-import { Project } from './registry.js';
+import { AliasError, Project, PublicProject, UnknownProjectError, publicProject } from './registry.js';
 import { RouteMatch, TaskSchema } from './route.js';
 
 export interface Deps {
@@ -10,6 +10,8 @@ export interface Deps {
   /** Read on every request so registry edits need no restart. Throws when the file is invalid. */
   loadProjects: () => Project[];
   route: (text: string, projects: Project[]) => Promise<RouteMatch | null>;
+  /** Replaces one project's aliases in the registry file; throws AliasError, UnknownProjectError or a registry error. */
+  updateAliases: (id: string, aliases: string[]) => PublicProject;
   launcher: {
     launch(project: Project, task: string, key: string): Promise<{ result: LaunchResult; created: boolean }>;
   };
@@ -21,6 +23,10 @@ const LaunchBody = z.object({
   task: TaskSchema,
   key: z.string().min(1).max(200),
 });
+
+const ProjectId = z.string().regex(/^[a-z0-9-]{1,32}$/);
+// strict: a body that tries to carry cwd, id or name is refused, not silently trimmed.
+const AliasesBody = z.object({ aliases: z.array(z.string()) }).strict();
 
 const digest = (value: string) => createHash('sha256').update(value).digest();
 
@@ -82,6 +88,29 @@ export function createApp(deps: Deps): express.Express {
     } catch (e) {
       console.error('[launch] failed:', e);
       res.status(502).json({ error: e instanceof Error ? e.message : String(e) });
+    }
+  });
+
+  app.get('/projects', (_req, res) => {
+    try {
+      res.json({ projects: deps.loadProjects().map(publicProject) });
+    } catch (e) {
+      console.error('[projects] registry invalid:', e);
+      res.status(500).json({ error: 'project registry is invalid' });
+    }
+  });
+
+  app.put('/projects/:id/aliases', (req, res) => {
+    const id = ProjectId.safeParse(req.params.id);
+    const body = AliasesBody.safeParse(req.body);
+    if (!id.success || !body.success) return res.status(400).json({ error: 'body must be { aliases: string[] }' });
+    try {
+      res.json({ project: deps.updateAliases(id.data, body.data.aliases) });
+    } catch (e) {
+      if (e instanceof UnknownProjectError) return res.status(404).json({ error: 'unknown project' });
+      if (e instanceof AliasError) return res.status(400).json({ error: e.message });
+      console.error('[projects] alias update failed:', e);
+      res.status(500).json({ error: 'project registry is invalid or not writable' });
     }
   });
 

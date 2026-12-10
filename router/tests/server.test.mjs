@@ -1,10 +1,11 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp } from '../dist/server.js';
+import { AliasError, UnknownProjectError } from '../dist/registry.js';
 
 const TOKEN = 'test-token-0123456789';
 const projects = [{ id: 'enercoin', name: 'Enercoin', cwd: '/srv/enercoin', aliases: [] }];
-const state = { registryBroken: false, routeFails: false, launchFails: false, launched: new Map() };
+const state = { registryBroken: false, routeFails: false, launchFails: false, launched: new Map(), aliasCalls: [] };
 
 const app = createApp({
   token: TOKEN,
@@ -15,6 +16,13 @@ const app = createApp({
   route: async (text) => {
     if (state.routeFails) throw new Error('llm HTTP 500');
     return text.includes('enercoin') ? { project: 'enercoin', task: 'Check the claim' } : null;
+  },
+  updateAliases: (id, aliases) => {
+    state.aliasCalls.push({ id, aliases });
+    if (state.registryBroken) throw new Error('duplicate project id: enercoin');
+    if (id !== 'enercoin') throw new UnknownProjectError(`unknown project: ${id}`);
+    if (aliases.some((a) => a.length > 80)) throw new AliasError('an alias is longer than 80 characters');
+    return { id, name: 'Enercoin', aliases };
   },
   launcher: {
     launch: async (project, task, key) => {
@@ -109,6 +117,61 @@ test('an invalid registry answers 500 on route and launch', async () => {
   try {
     assert.equal((await post('/route', { text: 'enercoin' })).status, 500);
     assert.equal((await post('/launch', { project: 'enercoin', task: 'x', key: 'k7' })).status, 500);
+  } finally {
+    state.registryBroken = false;
+  }
+});
+
+const send = (method, path, body, token = TOKEN) => fetch(base + path, {
+  method,
+  headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+  ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+});
+
+test('projects routes reject a missing token', async () => {
+  assert.equal((await send('GET', '/projects', undefined, null)).status, 401);
+  assert.equal((await send('PUT', '/projects/enercoin/aliases', { aliases: [] }, null)).status, 401);
+});
+
+test('GET /projects lists id, name and aliases but never the working directory', async () => {
+  const res = await send('GET', '/projects');
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { projects: [{ id: 'enercoin', name: 'Enercoin', aliases: [] }] });
+});
+
+test('PUT /projects/:id/aliases passes the aliases through and returns the updated project', async () => {
+  state.aliasCalls = [];
+  const res = await send('PUT', '/projects/enercoin/aliases', { aliases: ['ener coin', 'enercoyn'] });
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { project: { id: 'enercoin', name: 'Enercoin', aliases: ['ener coin', 'enercoyn'] } });
+  assert.deepEqual(state.aliasCalls, [{ id: 'enercoin', aliases: ['ener coin', 'enercoyn'] }]);
+});
+
+test('PUT /projects/:id/aliases accepts nothing but an aliases array of strings', async () => {
+  state.aliasCalls = [];
+  for (const body of [
+    {},
+    { aliases: 'ener coin' },
+    { aliases: [1] },
+    { aliases: [], cwd: '/tmp' },
+    { aliases: [], id: 'paseo' },
+    { aliases: [], name: 'Other' },
+  ]) {
+    assert.equal((await send('PUT', '/projects/enercoin/aliases', body)).status, 400, JSON.stringify(body));
+  }
+  assert.equal((await send('PUT', '/projects/..%2Fetc/aliases', { aliases: [] })).status, 400);
+  assert.deepEqual(state.aliasCalls, [], 'invalid requests never reach the registry');
+});
+
+test('PUT /projects/:id/aliases maps registry errors to 404, 400 and 500', async () => {
+  assert.equal((await send('PUT', '/projects/acme/aliases', { aliases: [] })).status, 404);
+  const long = await send('PUT', '/projects/enercoin/aliases', { aliases: ['a'.repeat(81)] });
+  assert.equal(long.status, 400);
+  assert.match((await long.json()).error, /80 characters/);
+  state.registryBroken = true;
+  try {
+    assert.equal((await send('GET', '/projects')).status, 500);
+    assert.equal((await send('PUT', '/projects/enercoin/aliases', { aliases: [] })).status, 500);
   } finally {
     state.registryBroken = false;
   }

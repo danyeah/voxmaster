@@ -1,6 +1,6 @@
 import { loadConfig } from './config.js';
 import { Launcher, execHc } from './launch.js';
-import { loadRegistry } from './registry.js';
+import { loadRegistry, updateAliases } from './registry.js';
 import { routeText } from './route.js';
 import { createApp } from './server.js';
 
@@ -13,6 +13,7 @@ const app = createApp({
   token: config.ROUTER_TOKEN,
   loadProjects: () => loadRegistry(config.PROJECTS_FILE),
   route: (text, projects) => routeText(text, projects, config.LLM_URL),
+  updateAliases: (id, aliases) => updateAliases(config.PROJECTS_FILE, id, aliases),
   launcher: new Launcher({
     stateFile: config.STATE_FILE,
     agentBin: config.AGENT_BIN,
