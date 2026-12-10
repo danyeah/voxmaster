@@ -574,13 +574,17 @@ function fmtActionDate(iso) {
   const days = ['SUN','MON','TUE','WED','THU','FRI','SAT'];
   return `${days[d.getDay()]} ${String(d.getDate()).padStart(2,'0')}/${String(d.getMonth()+1).padStart(2,'0')} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
 }
+function actionBadge(a) {
+  if (a.type === 'launch_agent') return `🤖 ${esc(a.project)}`;
+  return `${a.type === 'create_event' ? '📅' : '⏰'} ${esc(fmtActionDate(a.start))}`;
+}
 function noteHTML(n) {
   return `<button class="note-card" data-id="${esc(n.id || '')}"><div class="paper">
     <div class="note-meta">
       <span class="note-num">№ ${esc(n.num)}</span>
       <span class="note-date">${esc(n.date)} · ${esc(n.duration)}</span>
       ${n.topic ? `<span class="note-topic${n.needsTopicReview ? ' review' : ''}">@${esc(n.topic)}${n.needsTopicReview ? ' ?' : ''}</span>` : ''}
-      ${n.action && n.actionStatus !== 'dismissed' ? `<span class="note-action${n.actionStatus === 'executed' ? ' executed' : ''}">⚡ ${n.action.type === 'create_event' ? '📅' : '⏰'} ${esc(fmtActionDate(n.action.start))}</span>` : ''}
+      ${n.action && n.actionStatus !== 'dismissed' ? `<span class="note-action${n.actionStatus === 'executed' ? ' executed' : ''}">⚡ ${actionBadge(n.action)}</span>` : ''}
     </div>
     <h3 class="note-title">${esc(n.title)}</h3>
     <p class="note-text">${esc(n.text)}</p>
@@ -631,12 +635,15 @@ function openEditor(n) {
   const box = document.getElementById('ed-action');
   if (n.action && n.actionStatus !== 'dismissed') {
     box.style.display = 'block';
+    const isAgent = n.action.type === 'launch_agent';
     const icon = n.action.type === 'create_event' ? '📅 EVENT' : '⏰ REMINDER';
     const info = document.getElementById('ed-action-info');
-    info.textContent = `${icon} · ${n.action.title}\n${fmtActionDate(n.action.start)}${n.action.end ? ' → ' + fmtActionDate(n.action.end) : ''}`;
+    info.textContent = isAgent
+      ? `🤖 AGENT · ${n.action.project}\n${n.action.task}`
+      : `${icon} · ${n.action.title}\n${fmtActionDate(n.action.start)}${n.action.end ? ' → ' + fmtActionDate(n.action.end) : ''}`;
     info.classList.toggle('executed', n.actionStatus === 'executed');
     document.getElementById('ed-action-warn').style.display =
-      new Date(n.action.start) < new Date() ? 'block' : 'none';
+      !isAgent && new Date(n.action.start) < new Date() ? 'block' : 'none';
     document.getElementById('ed-action-exec').style.display =
       n.actionStatus === 'proposed' ? '' : 'none';
     // DISMISS stays visible after execute so user can cancel a scheduled reminder

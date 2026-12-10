@@ -121,6 +121,17 @@ class MainActivity : AppCompatActivity() {
         fun executeAction(id: String) {
             lifecycleScope.launch {
                 val note = notesCache[id] ?: return@launch toast("❌ note not found")
+                if (note.optJSONObject("action")?.optString("type") == "launch_agent") {
+                    val launched = withContext(Dispatchers.IO) {
+                        engine.launchAgent(id, note.optInt("actionRevision"))
+                    }
+                    pushNotes()
+                    launched.fold(
+                        onSuccess = { toast("🤖 Agent started: ${it.optJSONObject("agent")?.optString("name").orEmpty()}") },
+                        onFailure = { toast("❌ ${it.message}") }
+                    )
+                    return@launch
+                }
                 val result = withContext(Dispatchers.IO) { ActionExecutor.execute(this@MainActivity, note) }
                 result.fold(
                     onSuccess = { desc ->

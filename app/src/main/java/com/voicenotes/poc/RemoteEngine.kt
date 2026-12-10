@@ -79,6 +79,21 @@ class RemoteEngine {
         }
     }
 
+    /** Starts the agent proposed on this note. The server marks the action executed itself. */
+    fun launchAgent(id: String, revision: Int): Result<JSONObject> = runCatching {
+        val conn = open("$API_BASE/notes/$id/actions/launch", "POST", LAUNCH_TIMEOUT_MS).apply {
+            setRequestProperty("Content-Type", "application/json")
+        }
+        try {
+            conn.outputStream.use {
+                it.write(JSONObject().put("action_revision", revision).toString().toByteArray())
+            }
+            JSONObject(readBody(conn))
+        } finally {
+            conn.disconnect()
+        }
+    }
+
     fun deleteNote(id: String): Result<Unit> = runCatching {
         val conn = open("$API_BASE/notes/$id", "DELETE", CONNECT_TIMEOUT_MS)
         try { readBody(conn) } finally { conn.disconnect() }
@@ -123,5 +138,6 @@ class RemoteEngine {
 
         private const val CONNECT_TIMEOUT_MS = 5_000
         private const val PROCESS_TIMEOUT_MS = 300_000
+        private const val LAUNCH_TIMEOUT_MS = 30_000
     }
 }
