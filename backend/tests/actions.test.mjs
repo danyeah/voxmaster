@@ -14,6 +14,12 @@ test('set_reminder without end gets end=null', () => {
   assert.equal(a.end, null);
 });
 
+test('create_task accepts an optional date-only due date', () => {
+  const a = sanitizeAction({ type: 'create_task', title: 'Book dentist', due: '2026-08-20' });
+  assert.equal(a.type, 'create_task');
+  assert.equal(a.due, '2026-08-20');
+});
+
 test('malformed action returns null, never throws', () => {
   assert.equal(sanitizeAction({ type: 'launch_missiles', title: 'x', start: 'boom' }), null);
   assert.equal(sanitizeAction('garbage'), null);

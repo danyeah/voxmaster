@@ -20,7 +20,7 @@ export async function transcribe(wav: Buffer, filename: string): Promise<string>
 export const AnalysisSchema = z.object({
   summary: z.string(),
   tags: z.array(z.string()).default([]),
-  intent: z.enum(['note_only', 'create_event', 'send_email', 'set_reminder']).default('note_only'),
+  intent: z.enum(['note_only', 'create_event', 'create_task', 'send_email', 'set_reminder']).default('note_only'),
   topic: z.object({
     name: z.string().default(''),
     matched_existing: z.boolean().default(false),
@@ -66,23 +66,20 @@ const ANALYSIS_PROMPT = (transcript: string, existingTopics: string[]) => {
 {
   "summary": "1-2 sentences, SAME language as transcript",
   "tags": ["short keywords"],
-  "intent": "note_only | create_event | send_email | set_reminder",
+  "intent": "note_only | create_event | create_task | send_email | set_reminder",
   "topic": {
     "name": "the single best topic for this note",
     "matched_existing": true if you picked from the existing topics list below,
     "confidence": 0.0-1.0 how sure you are about the topic
   },
-  "action": null OR (ONLY when intent is create_event or set_reminder AND the note contains a resolvable date/time) {
-    "type": "create_event | set_reminder",
-    "title": "short imperative title for the calendar/reminder",
-    "start": "ISO 8601 with ${offset} offset, resolved from the note",
-    "end": "ISO 8601 or null (events without explicit end: start + 1 hour)"
-  }
+  "action": null OR one of:
+    {"type":"create_event | set_reminder", "title":"short imperative title", "start":"ISO 8601 with ${offset} offset", "end":"ISO 8601 or null"}
+    {"type":"create_task", "title":"short imperative to-do title", "due":"YYYY-MM-DD or ISO 8601 with ${offset} offset, or null"}
 }
 
 Current datetime: ${isoLocal} (${weekday}), timezone Europe/Rome (${offset}).
 Resolve relative expressions against it: "domani alle 15" -> tomorrow 15:00, "venerdì" -> the NEXT Friday, "tra due ore" -> now + 2h.
-If no concrete date/time can be resolved, "action" MUST be null — never guess.
+Use create_event for an appointment or calendar commitment. Use set_reminder only when a reminder time is explicit. Use create_task for a to-do/action item; it may have no due date. For tasks, resolve an unambiguous day to YYYY-MM-DD unless a precise time is stated. Never guess dates or times.
 
 Existing topics (STRONGLY prefer one of these if it fits): ${existingTopics.length ? existingTopics.join(', ') : '(none yet)'}
 Topic naming rules: lowercase, 1-3 words, the note's domain (e.g. "lavoro", "casa", "salute"), NOT a rephrasing of the content.
@@ -120,7 +117,7 @@ function extractJson(content: string): string {
 }
 
 /** Re-runs summary + action extraction for a hand-edited transcript (tags/topic untouched). */
-export async function reanalyzeText(transcript: string): Promise<{ summary: string; action: Action | null }> {
+export async function reanalyzeText(transcript: string): Promise<{ summary: string; intent: Analysis['intent']; action: Action | null }> {
   const { isoLocal, offset } = nowRome();
   const res = await fetch(`${config.LLM_URL}/v1/chat/completions`, {
     method: 'POST',
@@ -130,8 +127,9 @@ export async function reanalyzeText(transcript: string): Promise<{ summary: stri
         role: 'user',
         content: `Below is the transcript of a voice note. Respond ONLY with a JSON object, no prose, no markdown:
 {"summary": "1-2 sentences, SAME language as transcript",
- "action": null OR (only if the note asks to schedule/remember something WITH a resolvable date/time) {"type": "create_event | set_reminder", "title": "...", "start": "ISO 8601 ${offset}", "end": "ISO 8601 or null"}}
-Current datetime: ${isoLocal}, timezone Europe/Rome (${offset}). Never guess unresolvable dates: use null.
+ "intent": "note_only | create_event | create_task | send_email | set_reminder",
+ "action": null OR {"type":"create_event | set_reminder", "title":"...", "start":"ISO 8601 ${offset}", "end":"ISO 8601 or null"} OR {"type":"create_task", "title":"...", "due":"YYYY-MM-DD, ISO 8601 ${offset}, or null"}}
+Current datetime: ${isoLocal}, timezone Europe/Rome (${offset}). Use create_task for a to-do, including one without a due date. Never guess unresolvable dates or times.
 
 Transcript:
 ${transcript}`,
@@ -142,8 +140,8 @@ ${transcript}`,
   });
   if (!res.ok) throw new Error(`llm HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
   const body = (await res.json()) as { choices: { message: { content: string } }[] };
-  const parsed = JSON.parse(extractJson(body.choices[0].message.content)) as { summary?: string; action?: unknown };
-  return { summary: (parsed.summary ?? '').trim(), action: sanitizeAction(parsed.action) };
+  const parsed = AnalysisSchema.parse(JSON.parse(extractJson(body.choices[0].message.content)));
+  return { summary: parsed.summary.trim(), intent: parsed.intent, action: sanitizeAction(parsed.action) };
 }
 
 // ─── Ollama embeddings (bge-m3) ───

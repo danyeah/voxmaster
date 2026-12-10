@@ -6,8 +6,9 @@ import { join } from 'node:path';
 import { config } from './config.js';
 import { db, INBOX_TOPIC_ID, NoteRow, TopicRow } from './db.js';
 import { embed, reanalyzeText } from './clients.js';
-import { nextActionStatus } from './actions.js';
+import { nextActionStatus, sanitizeAction } from './actions.js';
 import { cosine, processNote } from './pipeline.js';
+import { deliverTask, queueTaskDelivery, taskDeliveryView } from './taskDelivery.js';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 100 * 1024 * 1024 } });
 
@@ -41,6 +42,8 @@ function toApiNote(row: NoteRow, num: number): object {
     createdAt: row.created_at,
     action: row.action ? JSON.parse(row.action) : null,
     actionStatus: row.action_status,
+    actionRevision: row.action_revision,
+    taskDelivery: taskDeliveryView(row.id, row.action_revision),
   };
 }
 
@@ -149,6 +152,9 @@ app.patch('/notes/:id', async (req, res) => {
     let newSummary = typeof summary === 'string' ? summary.trim() : row.summary;
     let newAction = row.action;
     let newActionStatus = row.action_status;
+    let newActionRevision = row.action_revision;
+    let newIntent = row.intent;
+    let confirmTask = false;
 
     // Hand-edited transcript → regenerate summary AND action (spec: fresh confirmation)
     if (typeof summary !== 'string' && newTranscript !== row.transcript) {
@@ -156,13 +162,24 @@ app.patch('/notes/:id', async (req, res) => {
       newSummary = re.summary;
       newAction = re.action ? JSON.stringify(re.action) : null;
       newActionStatus = nextActionStatus(re.action);
+      newActionRevision += 1;
+      newIntent = re.intent;
     }
 
     // Explicit status change from the app
     const { action_status } = req.body as { action_status?: string };
     if (action_status === 'executed' || action_status === 'dismissed') {
       if (!row.action) return res.status(400).json({ error: 'note has no action' });
-      newActionStatus = action_status;
+      if (action_status === 'executed' && sanitizeAction(JSON.parse(row.action))?.type === 'create_task') {
+        if (newTranscript !== row.transcript) {
+          return res.status(409).json({ error: 'task action changed; review it before confirming' });
+        }
+        // Existing clients use this explicit status gesture as their action confirmation.
+        // Tasks never become locally "executed" without a recorded bridge result.
+        confirmTask = true;
+      } else {
+        newActionStatus = action_status;
+      }
     }
 
     const newTags = Array.isArray(tags)
@@ -184,16 +201,55 @@ app.patch('/notes/:id', async (req, res) => {
     }
 
     db.prepare(
-      `UPDATE notes SET summary = ?, transcript = ?, tags = ?, topic_id = ?,
-                        needs_topic_review = ?, embedding = ?, action = ?, action_status = ?
+      `UPDATE notes SET summary = ?, transcript = ?, intent = ?, tags = ?, topic_id = ?,
+                        needs_topic_review = ?, embedding = ?, action = ?, action_status = ?, action_revision = ?
        WHERE id = ?`
-    ).run(newSummary, newTranscript, newTags, topicId, needsReview, embedding, newAction, newActionStatus, row.id);
+    ).run(newSummary, newTranscript, newIntent, newTags, topicId, needsReview, embedding, newAction, newActionStatus, newActionRevision, row.id);
 
-    const updated = db.prepare(`SELECT * FROM notes WHERE id = ?`).get(row.id) as NoteRow;
+    let updated = db.prepare(`SELECT * FROM notes WHERE id = ?`).get(row.id) as NoteRow;
+    if (confirmTask) {
+      const queued = queueTaskDelivery(updated);
+      if (queued.error) return res.status(409).json({ error: queued.error });
+      await deliverTask(updated.id, updated.action_revision);
+      updated = db.prepare(`SELECT * FROM notes WHERE id = ?`).get(row.id) as NoteRow;
+      const response = listNotes([updated])[0];
+      const delivery = taskDeliveryView(updated.id, updated.action_revision);
+      if (delivery?.state === 'created') return res.status(201).json(response);
+      if (delivery?.state === 'failed') return res.status(502).json(response);
+      return res.status(202).json(response);
+    }
     res.json(listNotes([updated])[0]);
   } catch (e) {
     console.error('[PATCH /notes/:id]', e);
     res.status(500).json({ error: String(e) });
+  }
+});
+
+/** Explicit user confirmation is the only path that can create a Nextcloud task. */
+app.post('/notes/:id/actions/confirm', async (req, res) => {
+  try {
+    const row = db.prepare(`SELECT * FROM notes WHERE id = ?`).get(req.params.id) as NoteRow | undefined;
+    if (!row) return res.status(404).json({ error: 'note not found' });
+    const requestedRevision = req.body?.action_revision;
+    if (requestedRevision !== undefined && requestedRevision !== row.action_revision) {
+      return res.status(409).json({ error: 'action has changed; review the current proposal before confirming' });
+    }
+    const action = row.action ? sanitizeAction(JSON.parse(row.action)) : null;
+    if (action?.type !== 'create_task') {
+      return res.status(400).json({ error: 'note has no proposed task action' });
+    }
+
+    const queued = queueTaskDelivery(row);
+    if (queued.error) return res.status(409).json({ error: queued.error });
+    const delivery = await deliverTask(row.id, row.action_revision);
+    const updated = db.prepare(`SELECT * FROM notes WHERE id = ?`).get(row.id) as NoteRow;
+    const response = listNotes([updated])[0];
+    if (delivery?.state === 'created') return res.status(201).json(response);
+    if (delivery?.state === 'failed') return res.status(502).json(response);
+    return res.status(202).json(response);
+  } catch (e) {
+    console.error('[POST /notes/:id/actions/confirm]', e);
+    res.status(500).json({ error: 'task confirmation failed' });
   }
 });
 

@@ -10,3 +10,11 @@ local.properties
 *.aar
 .kotlin/
 /com/
+
+node_modules/
+dist/
+.env
+backend/data/
+router/data/
+router/projects.json
+graphify-out/

@@ -11,6 +11,11 @@ const Env = z.object({
   TOPIC_MATCH_THRESHOLD: z.coerce.number().default(0.85),
   /** LLM confidence below which the note lands in "inbox" for manual review. */
   TOPIC_CONFIDENCE_THRESHOLD: z.coerce.number().default(0.6),
+  /** Private Derek bridge. Both values must be configured before task confirmation is enabled. */
+  NEXTCLOUD_BRIDGE_URL: z.string().url().optional(),
+  NEXTCLOUD_BRIDGE_TOKEN: z.string().min(16).optional(),
+  NEXTCLOUD_TASK_LIST: z.string().regex(/^[A-Za-z0-9_.-]{1,80}$/).default('tasks'),
+  NEXTCLOUD_BRIDGE_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(10000),
 });
 
 export const config = Env.parse(process.env);

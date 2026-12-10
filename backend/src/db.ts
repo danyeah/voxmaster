@@ -41,9 +41,32 @@ db.exec(`
 for (const ddl of [
   `ALTER TABLE notes ADD COLUMN action TEXT`,
   `ALTER TABLE notes ADD COLUMN action_status TEXT NOT NULL DEFAULT 'none'`,
+  `ALTER TABLE notes ADD COLUMN action_revision INTEGER NOT NULL DEFAULT 0`,
 ]) {
   try { db.exec(ddl); } catch { /* column already exists */ }
 }
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS task_deliveries (
+    id                INTEGER PRIMARY KEY,
+    note_id           TEXT UNIQUE REFERENCES notes(id) ON DELETE SET NULL,
+    action_revision   INTEGER NOT NULL,
+    idempotency_key   TEXT NOT NULL UNIQUE,
+    payload           TEXT NOT NULL,
+    payload_hash      TEXT NOT NULL,
+    state             TEXT NOT NULL,
+    attempts          INTEGER NOT NULL DEFAULT 0,
+    remote_uid        TEXT,
+    remote_url        TEXT,
+    bridge_status     TEXT,
+    last_error        TEXT,
+    created_at        TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at        TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(note_id, action_revision)
+  );
+  CREATE INDEX IF NOT EXISTS idx_task_deliveries_pending
+    ON task_deliveries(state, updated_at);
+`);
 
 /** The "inbox" topic holds notes whose topic could not be confidently detected. */
 export const INBOX_TOPIC_ID = 'inbox';
@@ -73,4 +96,22 @@ export interface NoteRow {
   device_id: string | null;
   action: string | null;
   action_status: string;
+  action_revision: number;
+}
+
+export interface TaskDeliveryRow {
+  id: number;
+  note_id: string | null;
+  action_revision: number;
+  idempotency_key: string;
+  payload: string;
+  payload_hash: string;
+  state: string;
+  attempts: number;
+  remote_uid: string | null;
+  remote_url: string | null;
+  bridge_status: string | null;
+  last_error: string | null;
+  created_at: string;
+  updated_at: string;
 }

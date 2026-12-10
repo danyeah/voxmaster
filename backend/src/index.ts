@@ -1,9 +1,11 @@
 import { app } from './api.js';
 import { config } from './config.js';
 import { ensureEmbedModelReady } from './clients.js';
+import { recoverPendingTaskDeliveries } from './taskDelivery.js';
 
 async function main() {
   await ensureEmbedModelReady();
+  await recoverPendingTaskDeliveries();
   app.listen(config.PORT, () => {
     console.log(`voxnotes-api listening on :${config.PORT}`);
     console.log(`  whisper: ${config.WHISPER_URL}`);

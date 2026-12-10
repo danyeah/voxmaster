@@ -3,6 +3,8 @@ services:
     build: .
     container_name: voxnotes-api
     restart: unless-stopped
+    env_file:
+      - .env
     # host network: reaches whisper (:8022), llama (:8020) and ollama (:11434) on localhost
     network_mode: host
     environment:

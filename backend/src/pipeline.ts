@@ -78,14 +78,14 @@ export async function processNote(
   db.prepare(
     `INSERT INTO notes (id, duration_sec, transcript, summary, intent, topic_id,
                         needs_topic_review, tags, embedding, audio_path, device_id,
-                        action, action_status)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+                        action, action_status, action_revision)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     id, durationSec, transcript, analysis.summary, analysis.intent, topicId,
     needsReview ? 1 : 0, JSON.stringify(analysis.tags), JSON.stringify(noteEmbedding),
     audioPath, deviceId,
     analysis.action ? JSON.stringify(analysis.action) : null,
-    nextActionStatus(analysis.action)
+    nextActionStatus(analysis.action), analysis.action ? 1 : 0
   );
 
   return db.prepare(`SELECT * FROM notes WHERE id = ?`).get(id) as NoteRow;
