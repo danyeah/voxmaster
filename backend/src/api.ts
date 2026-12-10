@@ -172,7 +172,12 @@ app.patch('/notes/:id', async (req, res) => {
     const { action_status } = req.body as { action_status?: string };
     if (action_status === 'executed' || action_status === 'dismissed') {
       if (!row.action) return res.status(400).json({ error: 'note has no action' });
-      if (action_status === 'executed' && sanitizeAction(JSON.parse(row.action))?.type === 'create_task') {
+      const currentType = sanitizeAction(JSON.parse(row.action))?.type;
+      if (action_status === 'executed' && currentType === 'launch_agent') {
+        // An agent launch is only ever recorded by the launch route, after the router confirmed it.
+        return res.status(400).json({ error: 'use POST /notes/:id/actions/launch to start an agent' });
+      }
+      if (action_status === 'executed' && currentType === 'create_task') {
         if (newTranscript !== row.transcript) {
           return res.status(409).json({ error: 'task action changed; review it before confirming' });
         }
@@ -252,6 +257,42 @@ app.post('/notes/:id/actions/confirm', async (req, res) => {
   } catch (e) {
     console.error('[POST /notes/:id/actions/confirm]', e);
     res.status(500).json({ error: 'task confirmation failed' });
+  }
+});
+
+/** Explicit user confirmation is the only path that can start an agent. */
+app.post('/notes/:id/actions/launch', async (req, res) => {
+  try {
+    const row = db.prepare(`SELECT * FROM notes WHERE id = ?`).get(req.params.id) as NoteRow | undefined;
+    if (!row) return res.status(404).json({ error: 'note not found' });
+    const requestedRevision = req.body?.action_revision;
+    if (requestedRevision !== undefined && requestedRevision !== row.action_revision) {
+      return res.status(409).json({ error: 'action has changed; review the current proposal before launching' });
+    }
+    const action = row.action ? sanitizeAction(JSON.parse(row.action)) : null;
+    if (action?.type !== 'launch_agent') {
+      return res.status(400).json({ error: 'note has no proposed agent launch' });
+    }
+    if (row.action_status !== 'proposed') {
+      return res.status(409).json({ error: `agent launch is already ${row.action_status}` });
+    }
+    if (!routerEnabled()) return res.status(503).json({ error: 'agent router is not configured' });
+
+    let agent;
+    try {
+      agent = await launchAgent(action.project, action.task, `voxnotes:${row.id}:${row.action_revision}`);
+    } catch (e) {
+      console.error('[POST /notes/:id/actions/launch] launch failed:', e);
+      return res.status(502).json({ error: 'agent launch failed', detail: e instanceof Error ? e.message : String(e) });
+    }
+
+    db.prepare(`UPDATE notes SET action_status = 'executed' WHERE id = ? AND action_revision = ?`)
+      .run(row.id, row.action_revision);
+    const updated = db.prepare(`SELECT * FROM notes WHERE id = ?`).get(row.id) as NoteRow;
+    res.status(201).json({ ...listNotes([updated])[0], agent });
+  } catch (e) {
+    console.error('[POST /notes/:id/actions/launch]', e);
+    res.status(500).json({ error: 'agent launch failed' });
   }
 });
 

@@ -79,3 +79,92 @@ test('launchAgent returns the terminal and throws on a router error', async () =
   await assert.rejects(launchAgent('enercoin', 'x', 'k'), /agent-router HTTP 502/);
   stub.mode = 'ok';
 });
+
+const { app } = await import('../dist/api.js');
+const { db } = await import('../dist/db.js');
+
+const api = await new Promise((resolve) => {
+  const s = app.listen(0, '127.0.0.1', () => resolve(s));
+});
+after(() => api.close());
+const baseUrl = `http://127.0.0.1:${api.address().port}`;
+
+function insertNote(id, action, status = 'proposed', revision = 1) {
+  db.prepare(`INSERT INTO topics (id, name, embedding) VALUES (?, ?, ?)`).run(`topic-${id}`, `topic-${id}`, '[]');
+  db.prepare(
+    `INSERT INTO notes (id, transcript, summary, intent, topic_id, tags, embedding, action, action_status, action_revision)
+     VALUES (?, ?, ?, ?, ?, '[]', '[]', ?, ?, ?)`
+  ).run(id, 'test transcript', 'test summary', 'note_only', `topic-${id}`, JSON.stringify(action), status, revision);
+}
+const statusOf = (id) => db.prepare(`SELECT action_status FROM notes WHERE id = ?`).get(id).action_status;
+const launch = (id, body = {}) => fetch(`${baseUrl}/notes/${id}/actions/launch`, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+});
+const agentAction = { type: 'launch_agent', project: 'enercoin', task: 'Check the claim' };
+
+test('launching a proposed launch_agent action starts the agent and marks it executed', async () => {
+  insertNote('a1', agentAction, 'proposed', 3);
+  stub.calls.length = 0;
+  const res = await launch('a1', { action_revision: 3 });
+  assert.equal(res.status, 201);
+  const note = await res.json();
+  assert.equal(note.actionStatus, 'executed');
+  assert.deepEqual(note.agent, { terminal: 't9', name: 'enercoin-abc123', project: 'enercoin' });
+  assert.deepEqual(stub.calls[0], {
+    path: '/launch',
+    auth: 'Bearer test-token-0123456789',
+    body: { project: 'enercoin', task: 'Check the claim', key: 'voxnotes:a1:3' },
+  });
+});
+
+test('a second launch of the same note is refused and does not call the router', async () => {
+  stub.calls.length = 0;
+  assert.equal((await launch('a1')).status, 409);
+  assert.equal(stub.calls.length, 0);
+});
+
+test('launch refuses unknown notes, stale revisions and other action types', async () => {
+  assert.equal((await launch('missing')).status, 404);
+  insertNote('a2', agentAction, 'proposed', 2);
+  assert.equal((await launch('a2', { action_revision: 1 })).status, 409);
+  assert.equal(statusOf('a2'), 'proposed');
+  insertNote('a3', { type: 'create_task', title: 'Book dentist', due: null });
+  assert.equal((await launch('a3')).status, 400);
+  insertNote('a4', agentAction, 'dismissed');
+  assert.equal((await launch('a4')).status, 409);
+});
+
+test('a failed launch answers 502, stays proposed and can be retried with the same key', async () => {
+  insertNote('a5', agentAction);
+  stub.mode = 'fail';
+  assert.equal((await launch('a5')).status, 502);
+  assert.equal(statusOf('a5'), 'proposed');
+  stub.mode = 'ok';
+  stub.calls.length = 0;
+  assert.equal((await launch('a5')).status, 201);
+  assert.equal(stub.calls[0].body.key, 'voxnotes:a5:1');
+  assert.equal(statusOf('a5'), 'executed');
+});
+
+test('PATCH action_status=executed cannot mark a launch_agent note executed without a launch', async () => {
+  insertNote('a6', agentAction);
+  stub.calls.length = 0;
+  const res = await fetch(`${baseUrl}/notes/a6`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-HTTP-Method-Override': 'PATCH' },
+    body: JSON.stringify({ action_status: 'executed' }),
+  });
+  assert.equal(res.status, 400);
+  assert.equal(statusOf('a6'), 'proposed');
+  assert.equal(stub.calls.length, 0);
+});
+
+test('PATCH action_status=dismissed still dismisses a launch_agent note', async () => {
+  const res = await fetch(`${baseUrl}/notes/a6`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-HTTP-Method-Override': 'PATCH' },
+    body: JSON.stringify({ action_status: 'dismissed' }),
+  });
+  assert.equal(res.status, 200);
+  assert.equal(statusOf('a6'), 'dismissed');
+});
