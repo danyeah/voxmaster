@@ -173,6 +173,10 @@ app.patch('/notes/:id', async (req, res) => {
     if (action_status === 'executed' || action_status === 'dismissed') {
       if (!row.action) return res.status(400).json({ error: 'note has no action' });
       const currentType = sanitizeAction(JSON.parse(row.action))?.type;
+      if (action_status === 'executed' && currentType !== 'create_task' && newTranscript !== row.transcript) {
+        // Re-analysis may have replaced the action (e.g. with a launch); it needs a fresh confirmation.
+        return res.status(409).json({ error: 'action changed; review it before confirming' });
+      }
       if (action_status === 'executed' && currentType === 'launch_agent') {
         // An agent launch is only ever recorded by the launch route, after the router confirmed it.
         return res.status(400).json({ error: 'use POST /notes/:id/actions/launch to start an agent' });
