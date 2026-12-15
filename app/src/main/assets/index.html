@@ -429,6 +429,7 @@
       <label class="ed-label">Action</label>
       <div class="action-box">
         <div class="action-info" id="ed-action-info"></div>
+        <div class="action-info executed" id="ed-agent" style="display:none; margin-top:6px"></div>
         <div class="action-warn" id="ed-action-warn" style="display:none">⚠ DATE IN THE PAST</div>
         <div class="ed-row">
           <button class="ed-btn" id="ed-action-dismiss">DISMISS</button>
@@ -615,8 +616,9 @@ function fmtActionDate(iso) {
   const days = ['SUN','MON','TUE','WED','THU','FRI','SAT'];
   return `${days[d.getDay()]} ${String(d.getDate()).padStart(2,'0')}/${String(d.getMonth()+1).padStart(2,'0')} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
 }
-function actionBadge(a) {
-  if (a.type === 'launch_agent') return `🤖 ${esc(a.project)}`;
+function actionBadge(a, agent) {
+  // Once launched, the herdr-core task name (it starts with the project id) replaces the project.
+  if (a.type === 'launch_agent') return `🤖 ${esc(agent ? agent.name : a.project)}`;
   return `${a.type === 'create_event' ? '📅' : '⏰'} ${esc(fmtActionDate(a.start))}`;
 }
 function noteHTML(n) {
@@ -625,7 +627,7 @@ function noteHTML(n) {
       <span class="note-num">№ ${esc(n.num)}</span>
       <span class="note-date">${esc(n.date)} · ${esc(n.duration)}</span>
       ${n.topic ? `<span class="note-topic${n.needsTopicReview ? ' review' : ''}">@${esc(n.topic)}${n.needsTopicReview ? ' ?' : ''}</span>` : ''}
-      ${n.action && n.actionStatus !== 'dismissed' ? `<span class="note-action${n.actionStatus === 'executed' ? ' executed' : ''}">⚡ ${actionBadge(n.action)}</span>` : ''}
+      ${n.action && n.actionStatus !== 'dismissed' ? `<span class="note-action${n.actionStatus === 'executed' ? ' executed' : ''}">⚡ ${actionBadge(n.action, n.agent)}</span>` : ''}
     </div>
     <h3 class="note-title">${esc(n.title)}</h3>
     <p class="note-text">${esc(n.text)}</p>
@@ -683,6 +685,9 @@ function openEditor(n) {
       ? `🤖 AGENT · ${n.action.project}\n${n.action.task}`
       : `${icon} · ${n.action.title}\n${fmtActionDate(n.action.start)}${n.action.end ? ' → ' + fmtActionDate(n.action.end) : ''}`;
     info.classList.toggle('executed', n.actionStatus === 'executed');
+    const agentLine = document.getElementById('ed-agent');
+    agentLine.textContent = isAgent && n.agent ? `▶ HC · ${n.agent.name} (${n.agent.terminal})` : '';
+    agentLine.style.display = agentLine.textContent ? '' : 'none';
     document.getElementById('ed-action-warn').style.display =
       !isAgent && new Date(n.action.start) < new Date() ? 'block' : 'none';
     document.getElementById('ed-action-exec').style.display =
