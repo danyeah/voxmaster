@@ -76,6 +76,26 @@ class RemoteEngine {
         JSONArray(httpGet("$API_BASE/projects", ROUTER_TIMEOUT_MS))
     }
 
+    /** `{ roots, candidates: [{ cwd, root, folder }] }`: folders under the router's roots that are not projects yet. */
+    fun fetchProjectCandidates(): Result<JSONObject> = runCatching {
+        JSONObject(httpGet("$API_BASE/projects/candidates", ROUTER_TIMEOUT_MS))
+    }
+
+    /** Adds a project for one of the candidate folders; the router derives the id from [name]. */
+    fun addProject(cwd: String, name: String): Result<JSONObject> = runCatching {
+        val conn = open("$API_BASE/projects", "POST", ROUTER_TIMEOUT_MS).apply {
+            setRequestProperty("Content-Type", "application/json")
+        }
+        try {
+            conn.outputStream.use {
+                it.write(JSONObject().put("cwd", cwd).put("name", name).toString().toByteArray())
+            }
+            JSONObject(readBody(conn))
+        } finally {
+            conn.disconnect()
+        }
+    }
+
     /** Replaces a project's aliases; the router normalises them and returns the stored project. */
     fun updateProjectAliases(id: String, aliases: JSONArray): Result<JSONObject> = runCatching {
         val path = URLEncoder.encode(id, "UTF-8")

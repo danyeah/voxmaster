@@ -325,7 +325,7 @@
   .action-warn { font-family:'JetBrains Mono',monospace; font-size:10px; color:#ff4030;
     margin-top:6px; font-weight:700; }
   /* aliases keep the spelling they were saved with (tags are lowercase by design) */
-  #pj-list .tag, #pj-chips .tag { text-transform:none; }
+  #pj-list .tag, #pj-chips .tag, #pj-cands .tag { text-transform:none; }
 </style>
 </head>
 <body>
@@ -478,12 +478,22 @@
         <button class="ed-btn primary" id="pj-save">SAVE</button>
       </div>
     </div>
+    <div id="pj-add" style="display:none">
+      <div id="pj-cands"></div>
+      <label class="ed-label">Name</label>
+      <input id="pj-name" placeholder="project name…" autocomplete="off" maxlength="80">
+      <div class="ed-empty" id="pj-id" style="margin-top:6px"></div>
+      <div class="ed-actions">
+        <button class="ed-btn" id="pj-add-back" style="margin-right:auto">BACK</button>
+        <button class="ed-btn primary" id="pj-add-go">ADD</button>
+      </div>
+    </div>
   </div>
 </div>
 
 <script>
 // ─── Native bridge (Android WebView). All state changes come from Kotlin. ───
-const native = window.VoxNative || { toggleRecord(){}, setAutoTranscribe(){}, updateNote(){}, deleteNote(){}, executeAction(){}, dismissAction(){}, openProjects(){}, saveAliases(){} };
+const native = window.VoxNative || { toggleRecord(){}, setAutoTranscribe(){}, updateNote(){}, deleteNote(){}, executeAction(){}, dismissAction(){}, openProjects(){}, saveAliases(){}, openAddProject(){}, addProject(){} };
 
 // VU meter
 const VU_COUNT = 32;
@@ -756,11 +766,14 @@ const pjList = document.getElementById('pj-list');
 const pjEdit = document.getElementById('pj-edit');
 const pjError = document.getElementById('pj-error');
 const pjInput = document.getElementById('pj-input');
-let projects = [], pjEditing = null, pjAliases = [];
+const pjAdd = document.getElementById('pj-add');
+const pjName = document.getElementById('pj-name');
+let projects = [], pjEditing = null, pjAliases = [], pjPick = null, pjNameTouched = false;
 
 function pjShow(view) {
   pjList.style.display = view === 'list' ? '' : 'none';
   pjEdit.style.display = view === 'edit' ? '' : 'none';
+  pjAdd.style.display = view === 'add' ? '' : 'none';
   pjError.style.display = view === 'error' ? '' : 'none';
 }
 function openProjects() {
@@ -796,19 +809,23 @@ function renderProjects() {
         <div class="note-tags">${p.aliases.map(a => `<span class="tag">${esc(a)}</span>`).join('')}</div>
       </div></button>`).join('')
     : '<span class="ed-empty">no projects</span>';
+  pjList.innerHTML += '<div class="ed-actions"><button class="ed-btn primary" data-new style="margin-left:auto">+ ADD PROJECT</button></div>';
   pjShow('list');
 }
 pjList.addEventListener('click', e => {
+  if (e.target.closest('[data-new]')) return openAddProject();
   const card = e.target.closest('[data-pid]');
   const p = card && projects.find(x => x.id === card.dataset.pid);
-  if (!p) return;
+  if (p) editProject(p);
+});
+function editProject(p) {
   pjEditing = p;
   pjAliases = [...p.aliases];
   pjInput.value = '';
   document.getElementById('pj-title').textContent = p.name;
   renderAliasChips();
   pjShow('edit');
-});
+}
 
 function renderAliasChips() {
   document.getElementById('pj-chips').innerHTML = pjAliases.length
@@ -839,6 +856,55 @@ document.getElementById('pj-back').addEventListener('click', renderProjects);
 document.getElementById('pj-close').addEventListener('click', closeProjects);
 document.getElementById('open-projects').addEventListener('click', openProjects);
 projOverlay.addEventListener('click', e => { if (e.target === projOverlay) closeProjects(); });
+
+// Add a project: pick one of the folders the router offers (never a typed path), then name it.
+function openAddProject() {
+  pjPick = null; pjNameTouched = false; pjName.value = '';
+  document.getElementById('pj-title').textContent = 'Add Project';
+  document.getElementById('pj-cands').innerHTML = '<span class="ed-empty">loading…</span>';
+  renderIdPreview();
+  pjShow('add');
+  native.openAddProject();
+}
+function uiCandidates(data) {
+  if (!data.roots.length) return uiProjectsError('no project roots configured on the server (PROJECT_ROOTS)');
+  document.getElementById('pj-cands').innerHTML = data.roots.map(root => {
+    const items = data.candidates.filter(c => c.root === root);
+    return `<label class="ed-label">${esc(root)}</label><div class="topic-sug">${items.length
+      ? items.map(c => `<span class="tag" data-cwd="${esc(c.cwd)}" data-folder="${esc(c.folder)}">${esc(c.folder)}</span>`).join('')
+      : '<span class="ed-empty">no unregistered folders</span>'}</div>`;
+  }).join('');
+}
+document.getElementById('pj-cands').addEventListener('click', e => {
+  const chip = e.target.closest('[data-cwd]');
+  if (!chip) return;
+  pjPick = chip.dataset.cwd;
+  document.querySelectorAll('#pj-cands .tag.active').forEach(t => t.classList.remove('active'));
+  chip.classList.add('active');
+  if (!pjNameTouched) pjName.value = chip.dataset.folder;
+  renderIdPreview();
+});
+// Mirrors the router's slugId so the id is known before ADD; the router stays authoritative.
+function slugId(name) {
+  return name.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32).replace(/-+$/, '');
+}
+function renderIdPreview() {
+  const id = slugId(pjName.value.trim());
+  document.getElementById('pj-id').textContent = !pjPick ? 'pick a folder above'
+    : id ? `id: ${id}` : 'the name needs letters or digits';
+}
+pjName.addEventListener('input', () => { pjNameTouched = true; renderIdPreview(); });
+document.getElementById('pj-add-go').addEventListener('click', () => {
+  const name = pjName.value.trim();
+  if (!pjPick || !slugId(name)) return renderIdPreview();
+  native.addProject(pjPick, name);
+});
+document.getElementById('pj-add-back').addEventListener('click', renderProjects);
+function uiProjectAdded(p) {
+  projects.push(p);
+  editProject(p); // straight to aliases for the new project
+}
 
 renderNotes(); setVU(0, false);
 </script>

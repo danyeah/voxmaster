@@ -179,6 +179,30 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun openAddProject() {
+            lifecycleScope.launch {
+                val result = withContext(Dispatchers.IO) { engine.fetchProjectCandidates() }
+                result.fold(
+                    onSuccess = { js("uiCandidates($it)") },
+                    onFailure = { js("uiProjectsError(${JSONObject.quote(apiMessage(it))})") }
+                )
+            }
+        }
+
+        @JavascriptInterface
+        fun addProject(cwd: String, name: String) {
+            lifecycleScope.launch {
+                js("uiBusy(true)")
+                val result = withContext(Dispatchers.IO) { engine.addProject(cwd, name) }
+                js("uiBusy(false)")
+                result.fold(
+                    onSuccess = { js("uiProjectAdded($it)"); toast("✅ Project added: ${it.optString("name")}") },
+                    onFailure = { toast("❌ ${apiMessage(it)}") }
+                )
+            }
+        }
+
+        @JavascriptInterface
         fun saveAliases(id: String, json: String) {
             lifecycleScope.launch {
                 js("uiBusy(true)")
