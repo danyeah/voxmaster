@@ -1,11 +1,11 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp } from '../dist/server.js';
-import { AliasError, UnknownProjectError } from '../dist/registry.js';
+import { AliasError, ConflictError, InvalidInputError, UnknownProjectError } from '../dist/registry.js';
 
 const TOKEN = 'test-token-0123456789';
 const projects = [{ id: 'enercoin', name: 'Enercoin', cwd: '/srv/enercoin', aliases: [] }];
-const state = { registryBroken: false, routeFails: false, launchFails: false, launched: new Map(), aliasCalls: [] };
+const state = { registryBroken: false, routeFails: false, launchFails: false, launched: new Map(), aliasCalls: [], addCalls: [] };
 
 const app = createApp({
   token: TOKEN,
@@ -23,6 +23,17 @@ const app = createApp({
     if (id !== 'enercoin') throw new UnknownProjectError(`unknown project: ${id}`);
     if (aliases.some((a) => a.length > 80)) throw new AliasError('an alias is longer than 80 characters');
     return { id, name: 'Enercoin', aliases };
+  },
+  candidates: () => {
+    if (state.registryBroken) throw new Error('duplicate project id: enercoin');
+    return { roots: ['Scaling'], candidates: [{ cwd: '/srv/Scaling/Fresh', root: 'Scaling', folder: 'Fresh' }] };
+  },
+  addProject: (cwd, name) => {
+    state.addCalls.push({ cwd, name });
+    if (state.registryBroken) throw new Error('duplicate project id: enercoin');
+    if (cwd !== '/srv/Scaling/Fresh') throw new InvalidInputError('folder is not available to add');
+    if (name.toLowerCase() === 'enercoin') throw new ConflictError('project id already exists: enercoin');
+    return { id: 'fresh', name, aliases: [] };
   },
   launcher: {
     launch: async (project, task, key) => {
@@ -172,6 +183,59 @@ test('PUT /projects/:id/aliases maps registry errors to 404, 400 and 500', async
   try {
     assert.equal((await send('GET', '/projects')).status, 500);
     assert.equal((await send('PUT', '/projects/enercoin/aliases', { aliases: [] })).status, 500);
+  } finally {
+    state.registryBroken = false;
+  }
+});
+
+test('candidate and add routes reject a missing token', async () => {
+  assert.equal((await send('GET', '/projects/candidates', undefined, null)).status, 401);
+  assert.equal((await send('POST', '/projects', { cwd: '/srv/Scaling/Fresh', name: 'Fresh' }, null)).status, 401);
+});
+
+test('GET /projects/candidates lists the roots and the folders that can be added', async () => {
+  const res = await send('GET', '/projects/candidates');
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), {
+    roots: ['Scaling'],
+    candidates: [{ cwd: '/srv/Scaling/Fresh', root: 'Scaling', folder: 'Fresh' }],
+  });
+});
+
+test('POST /projects adds a project from a candidate folder and answers 201', async () => {
+  state.addCalls = [];
+  const res = await send('POST', '/projects', { cwd: '/srv/Scaling/Fresh', name: 'Fresh' });
+  assert.equal(res.status, 201);
+  assert.deepEqual(await res.json(), { project: { id: 'fresh', name: 'Fresh', aliases: [] } });
+  assert.deepEqual(state.addCalls, [{ cwd: '/srv/Scaling/Fresh', name: 'Fresh' }]);
+});
+
+test('POST /projects accepts only { cwd, name } strings', async () => {
+  state.addCalls = [];
+  for (const body of [
+    {},
+    { cwd: '/srv/Scaling/Fresh' },
+    { name: 'Fresh' },
+    { cwd: 1, name: 'Fresh' },
+    { cwd: '/srv/Scaling/Fresh', name: 'Fresh', id: 'root' },
+    { cwd: '/srv/Scaling/Fresh', name: 'Fresh', aliases: [] },
+  ]) {
+    assert.equal((await send('POST', '/projects', body)).status, 400, JSON.stringify(body));
+  }
+  assert.deepEqual(state.addCalls, [], 'invalid requests never reach the registry');
+});
+
+test('POST /projects maps registry errors to 400, 409 and 500', async () => {
+  const outside = await send('POST', '/projects', { cwd: '/etc', name: 'Etc' });
+  assert.equal(outside.status, 400);
+  assert.match((await outside.json()).error, /not available/);
+  const dup = await send('POST', '/projects', { cwd: '/srv/Scaling/Fresh', name: 'Enercoin' });
+  assert.equal(dup.status, 409);
+  assert.match((await dup.json()).error, /already exists/);
+  state.registryBroken = true;
+  try {
+    assert.equal((await send('GET', '/projects/candidates')).status, 500);
+    assert.equal((await send('POST', '/projects', { cwd: '/srv/Scaling/Fresh', name: 'Fresh' })).status, 500);
   } finally {
     state.registryBroken = false;
   }

@@ -9,6 +9,12 @@ const Env = z.object({
   /** Absolute: herdr-core does not resolve the user's nvm PATH. */
   AGENT_BIN: z.string().regex(/^\//, 'AGENT_BIN must be an absolute path'),
   STATE_FILE: z.string().default('./data/launches.json'),
+  /** Comma-separated absolute folders whose direct subfolders may be added as projects. Empty: adding is off. */
+  PROJECT_ROOTS: z
+    .string()
+    .default('')
+    .transform((value) => value.split(',').map((root) => root.trim()).filter(Boolean))
+    .refine((roots) => roots.every((root) => root.startsWith('/')), 'PROJECT_ROOTS entries must be absolute paths'),
 });
 
 export type Config = z.infer<typeof Env>;
