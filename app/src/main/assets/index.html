@@ -478,7 +478,7 @@
         <button class="ed-btn primary" id="pj-save">SAVE</button>
       </div>
     </div>
-    <div id="pj-add" style="display:none">
+    <div id="pj-new" style="display:none">
       <div id="pj-cands"></div>
       <label class="ed-label">Name</label>
       <input id="pj-name" placeholder="project name…" autocomplete="off" maxlength="80">
@@ -766,14 +766,14 @@ const pjList = document.getElementById('pj-list');
 const pjEdit = document.getElementById('pj-edit');
 const pjError = document.getElementById('pj-error');
 const pjInput = document.getElementById('pj-input');
-const pjAdd = document.getElementById('pj-add');
+const pjNew = document.getElementById('pj-new');
 const pjName = document.getElementById('pj-name');
 let projects = [], pjEditing = null, pjAliases = [], pjPick = null, pjNameTouched = false;
 
 function pjShow(view) {
   pjList.style.display = view === 'list' ? '' : 'none';
   pjEdit.style.display = view === 'edit' ? '' : 'none';
-  pjAdd.style.display = view === 'add' ? '' : 'none';
+  pjNew.style.display = view === 'add' ? '' : 'none';
   pjError.style.display = view === 'error' ? '' : 'none';
 }
 function openProjects() {
