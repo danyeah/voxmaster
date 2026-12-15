@@ -183,3 +183,23 @@ test('a launch that races a note edit answers 409 with the agent and leaves the 
     stub.onLaunch = null;
   }
 });
+
+const listedNote = async (id) => (await (await fetch(`${baseUrl}/notes`)).json()).find((n) => n.id === id);
+
+test('a launched note keeps the agent name in the notes list', async () => {
+  insertNote('a8', agentAction, 'proposed', 1);
+  assert.equal((await listedNote('a8')).agent, null, 'nothing before the launch');
+  assert.equal((await launch('a8')).status, 201);
+  assert.deepEqual((await listedNote('a8')).agent, { terminal: 't9', name: 'enercoin-abc123', project: 'enercoin' });
+});
+
+test('the agent is no longer shown once the action has a newer revision', async () => {
+  db.prepare(`UPDATE notes SET action_revision = action_revision + 1, action_status = 'proposed' WHERE id = 'a8'`).run();
+  assert.equal((await listedNote('a8')).agent, null);
+});
+
+test('a launch that raced an edit records the agent for the old revision but does not show it', async () => {
+  const stored = JSON.parse(db.prepare(`SELECT agent_launch FROM notes WHERE id = 'a7'`).get().agent_launch);
+  assert.deepEqual(stored, { terminal: 't9', name: 'enercoin-abc123', project: 'enercoin', revision: 1 });
+  assert.equal((await listedNote('a7')).agent, null);
+});

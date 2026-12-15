@@ -55,7 +55,19 @@ function toApiNote(row: NoteRow, num: number): object {
     actionStatus: row.action_status,
     actionRevision: row.action_revision,
     taskDelivery: taskDeliveryView(row.id, row.action_revision),
+    agent: agentView(row),
   };
+}
+
+/** The agent started for the current action; a newer revision (edited transcript) hides an older launch. */
+function agentView(row: NoteRow): { terminal: string; name: string; project: string } | null {
+  if (!row.agent_launch) return null;
+  try {
+    const { terminal, name, project, revision } = JSON.parse(row.agent_launch);
+    return revision === row.action_revision ? { terminal, name, project } : null;
+  } catch {
+    return null;
+  }
 }
 
 function listNotes(rows: NoteRow[]): object[] {
@@ -301,6 +313,12 @@ app.post('/notes/:id/actions/launch', async (req, res) => {
       return res.status(502).json({ error: 'agent launch failed', detail: e instanceof Error ? e.message : String(e) });
     }
 
+    // Recorded even if the note changed meanwhile (the agent is running either way); agentView only shows it
+    // for the matching revision. Never let an older launch overwrite a newer one.
+    db.prepare(
+      `UPDATE notes SET agent_launch = ?
+       WHERE id = ? AND (agent_launch IS NULL OR json_extract(agent_launch, '$.revision') <= ?)`
+    ).run(JSON.stringify({ ...agent, revision: row.action_revision }), row.id, row.action_revision);
     const result = db.prepare(`UPDATE notes SET action_status = 'executed' WHERE id = ? AND action_revision = ?`)
       .run(row.id, row.action_revision);
     if (result.changes === 0) {

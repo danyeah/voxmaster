@@ -42,6 +42,8 @@ for (const ddl of [
   `ALTER TABLE notes ADD COLUMN action TEXT`,
   `ALTER TABLE notes ADD COLUMN action_status TEXT NOT NULL DEFAULT 'none'`,
   `ALTER TABLE notes ADD COLUMN action_revision INTEGER NOT NULL DEFAULT 0`,
+  // JSON {terminal, name, project, revision} of the herdr-core agent started from this note
+  `ALTER TABLE notes ADD COLUMN agent_launch TEXT`,
 ]) {
   try { db.exec(ddl); } catch { /* column already exists */ }
 }
@@ -97,6 +99,7 @@ export interface NoteRow {
   action: string | null;
   action_status: string;
   action_revision: number;
+  agent_launch: string | null;
 }
 
 export interface TaskDeliveryRow {
