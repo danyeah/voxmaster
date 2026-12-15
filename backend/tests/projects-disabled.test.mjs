@@ -34,4 +34,11 @@ test('without router settings the project routes say so with 503', async () => {
     body: JSON.stringify({ aliases: [] }),
   });
   assert.equal(patch.status, 503);
+  assert.equal((await fetch(`${base}/projects/candidates`)).status, 503);
+  const add = await fetch(`${base}/projects`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ cwd: '/x', name: 'x' }),
+  });
+  assert.equal(add.status, 503);
 });

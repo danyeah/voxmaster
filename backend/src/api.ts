@@ -10,7 +10,16 @@ import { nextActionStatus, sanitizeAction } from './actions.js';
 import { cosine, processNote } from './pipeline.js';
 import { deliverTask, queueTaskDelivery, taskDeliveryView } from './taskDelivery.js';
 import { z } from 'zod';
-import { RouterHttpError, launchAgent, listProjects, routeTranscript, routerEnabled, setProjectAliases } from './routerClient.js';
+import {
+  RouterHttpError,
+  addProject,
+  launchAgent,
+  listProjectCandidates,
+  listProjects,
+  routeTranscript,
+  routerEnabled,
+  setProjectAliases,
+} from './routerClient.js';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 100 * 1024 * 1024 } });
 
@@ -308,11 +317,11 @@ app.post('/notes/:id/actions/launch', async (req, res) => {
 
 // ─── Project aliases (agent-router registry) ───
 // The registry file lives on the host and only the router writes it; this API only relays.
-// Router 400/404 keep their status and message; anything else from the router is a 502.
+// Router 400/404/409 keep their status and message; anything else from the router is a 502.
 
 function routerFailure(res: express.Response, where: string, e: unknown) {
   if (e instanceof RouterHttpError) {
-    if (e.status === 400 || e.status === 404) return res.status(e.status).json({ error: e.routerError });
+    if ([400, 404, 409].includes(e.status)) return res.status(e.status).json({ error: e.routerError });
     console.error(`[${where}] router error:`, e);
     return res.status(502).json({ error: `agent router error: ${e.routerError}` });
   }
@@ -322,6 +331,28 @@ function routerFailure(res: express.Response, where: string, e: unknown) {
 
 const ProjectIdParam = z.string().regex(/^[a-z0-9-]{1,32}$/);
 const AliasesPatch = z.object({ aliases: z.array(z.string()) }).strict();
+const NewProject = z.object({ cwd: z.string(), name: z.string() }).strict();
+
+app.get('/projects/candidates', async (_req, res) => {
+  if (!routerEnabled()) return res.status(503).json({ error: 'agent router is not configured' });
+  try {
+    res.json(await listProjectCandidates());
+  } catch (e) {
+    routerFailure(res, 'GET /projects/candidates', e);
+  }
+});
+
+// The folder is only a choice among the router's candidates: the router rejects anything else.
+app.post('/projects', async (req, res) => {
+  const body = NewProject.safeParse(req.body);
+  if (!body.success) return res.status(400).json({ error: 'body must be { cwd: string, name: string }' });
+  if (!routerEnabled()) return res.status(503).json({ error: 'agent router is not configured' });
+  try {
+    res.status(201).json(await addProject(body.data.cwd, body.data.name));
+  } catch (e) {
+    routerFailure(res, 'POST /projects', e);
+  }
+});
 
 app.get('/projects', async (_req, res) => {
   if (!routerEnabled()) return res.status(503).json({ error: 'agent router is not configured' });

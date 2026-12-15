@@ -21,6 +21,14 @@ const router = createServer((req, res) => {
     if (req.method === 'GET' && req.url === '/projects') {
       return send(200, { projects: [{ id: 'enercoin', name: 'Enercoin', aliases: ['ener coin'] }] });
     }
+    if (req.method === 'GET' && req.url === '/projects/candidates') {
+      return send(200, { roots: ['Scaling'], candidates: [{ cwd: '/srv/Scaling/Fresh', root: 'Scaling', folder: 'Fresh' }] });
+    }
+    if (req.method === 'POST' && req.url === '/projects') {
+      if (body.cwd !== '/srv/Scaling/Fresh') return send(400, { error: 'folder is not available to add' });
+      if (body.name === 'Enercoin') return send(409, { error: 'project id already exists: enercoin' });
+      return send(201, { project: { id: 'fresh', name: body.name, aliases: [] } });
+    }
     const m = req.url.match(/^\/projects\/([^/]+)\/aliases$/);
     if (req.method === 'PUT' && m) {
       if (m[1] !== 'enercoin') return send(404, { error: 'unknown project' });
@@ -95,6 +103,46 @@ test('router 400 and 404 pass through with their message', async () => {
   assert.match((await long.json()).error, /80 characters/);
 });
 
+const addProject = (body) => fetch(`${base}/projects`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+});
+
+test('GET /projects/candidates relays roots and folders', async () => {
+  const res = await fetch(`${base}/projects/candidates`);
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), {
+    roots: ['Scaling'],
+    candidates: [{ cwd: '/srv/Scaling/Fresh', root: 'Scaling', folder: 'Fresh' }],
+  });
+});
+
+test('POST /projects forwards { cwd, name } and answers 201 with the new project', async () => {
+  stub.calls.length = 0;
+  const res = await addProject({ cwd: '/srv/Scaling/Fresh', name: 'Fresh' });
+  assert.equal(res.status, 201);
+  assert.deepEqual(await res.json(), { id: 'fresh', name: 'Fresh', aliases: [] });
+  assert.deepEqual(stub.calls.map((c) => [c.method, c.path, c.body]), [['POST', '/projects', { cwd: '/srv/Scaling/Fresh', name: 'Fresh' }]]);
+});
+
+test('POST /projects refuses other shapes before calling the router', async () => {
+  stub.calls.length = 0;
+  for (const body of [{}, { cwd: '/x' }, { name: 'x' }, { cwd: 1, name: 'x' }, { cwd: '/x', name: 'x', id: 'root' }]) {
+    assert.equal((await addProject(body)).status, 400, JSON.stringify(body));
+  }
+  assert.equal(stub.calls.length, 0);
+});
+
+test('router 400 and 409 on add pass through with their message', async () => {
+  const outside = await addProject({ cwd: '/etc', name: 'Etc' });
+  assert.equal(outside.status, 400);
+  assert.equal((await outside.json()).error, 'folder is not available to add');
+  const dup = await addProject({ cwd: '/srv/Scaling/Fresh', name: 'Enercoin' });
+  assert.equal(dup.status, 409);
+  assert.match((await dup.json()).error, /already exists/);
+});
+
 test('a router-side failure becomes 502 with the router message', async () => {
   stub.mode = 'broken';
   try {
@@ -102,6 +150,8 @@ test('a router-side failure becomes 502 with the router message', async () => {
     assert.equal(res.status, 502);
     assert.match((await res.json()).error, /project registry is invalid/);
     assert.equal((await patchAliases('enercoin', { aliases: [] })).status, 502);
+    assert.equal((await fetch(`${base}/projects/candidates`)).status, 502);
+    assert.equal((await addProject({ cwd: '/srv/Scaling/Fresh', name: 'Fresh' })).status, 502);
   } finally {
     stub.mode = 'ok';
   }

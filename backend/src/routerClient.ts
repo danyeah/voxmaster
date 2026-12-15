@@ -84,6 +84,22 @@ export async function listProjects(): Promise<RouterProject[]> {
   return z.object({ projects: z.array(ProjectSchema) }).parse(await call('GET', '/projects')).projects;
 }
 
+const CandidatesSchema = z.object({
+  roots: z.array(z.string()),
+  candidates: z.array(z.object({ cwd: z.string(), root: z.string(), folder: z.string() })),
+});
+export type ProjectCandidates = z.infer<typeof CandidatesSchema>;
+
+/** Folders under the router's PROJECT_ROOTS that are not projects yet. Throws on any failure. */
+export async function listProjectCandidates(): Promise<ProjectCandidates> {
+  return CandidatesSchema.parse(await call('GET', '/projects/candidates'));
+}
+
+/** Adds a project for a candidate folder; the router checks the folder and derives the id. Throws on any failure. */
+export async function addProject(cwd: string, name: string): Promise<RouterProject> {
+  return z.object({ project: ProjectSchema }).parse(await call('POST', '/projects', { cwd, name })).project;
+}
+
 /** Replaces one project's aliases; the router normalises and validates them. Throws on any failure. */
 export async function setProjectAliases(id: string, aliases: string[]): Promise<RouterProject> {
   const body = await call('PUT', `/projects/${encodeURIComponent(id)}/aliases`, { aliases });
