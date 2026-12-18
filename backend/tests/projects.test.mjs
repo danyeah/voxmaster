@@ -21,6 +21,9 @@ const router = createServer((req, res) => {
     if (req.method === 'GET' && req.url === '/projects') {
       return send(200, { projects: [{ id: 'enercoin', name: 'Enercoin', aliases: ['ener coin'] }] });
     }
+    if (req.method === 'GET' && req.url === '/agents/status') {
+      return send(200, { agents: { 'enercoin-abc123': { state: 'live', status: 'done' }, 'enercoin-def456': { state: 'finished', status: null } } });
+    }
     if (req.method === 'GET' && req.url === '/projects/candidates') {
       return send(200, { roots: ['Scaling'], candidates: [{ cwd: '/srv/Scaling/Fresh', root: 'Scaling', folder: 'Fresh' }] });
     }
@@ -152,6 +155,21 @@ test('a router-side failure becomes 502 with the router message', async () => {
     assert.equal((await patchAliases('enercoin', { aliases: [] })).status, 502);
     assert.equal((await fetch(`${base}/projects/candidates`)).status, 502);
     assert.equal((await addProject({ cwd: '/srv/Scaling/Fresh', name: 'Fresh' })).status, 502);
+  } finally {
+    stub.mode = 'ok';
+  }
+});
+
+test('GET /agents/status relays the launched agents state', async () => {
+  stub.mode = 'ok';
+  const res = await fetch(`${base}/agents/status`);
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), {
+    agents: { 'enercoin-abc123': { state: 'live', status: 'done' }, 'enercoin-def456': { state: 'finished', status: null } },
+  });
+  stub.mode = 'broken';
+  try {
+    assert.equal((await fetch(`${base}/agents/status`)).status, 502);
   } finally {
     stub.mode = 'ok';
   }

@@ -105,3 +105,14 @@ export async function setProjectAliases(id: string, aliases: string[]): Promise<
   const body = await call('PUT', `/projects/${encodeURIComponent(id)}/aliases`, { aliases });
   return z.object({ project: ProjectSchema }).parse(body).project;
 }
+
+const AgentStatusSchema = z.object({
+  state: z.enum(['live', 'finished']),
+  status: z.enum(['working', 'idle', 'done']).nullable(),
+});
+export type AgentStatus = z.infer<typeof AgentStatusSchema>;
+
+/** State of the agents the router launched, keyed by terminal name. Throws on any failure. */
+export async function listAgentStatuses(): Promise<Record<string, AgentStatus>> {
+  return z.object({ agents: z.record(AgentStatusSchema) }).parse(await call('GET', '/agents/status')).agents;
+}

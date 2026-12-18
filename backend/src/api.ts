@@ -18,6 +18,7 @@ import {
   listProjects,
   routeTranscript,
   routerEnabled,
+  listAgentStatuses,
   setProjectAliases,
 } from './routerClient.js';
 
@@ -369,6 +370,15 @@ app.post('/projects', async (req, res) => {
     res.status(201).json(await addProject(body.data.cwd, body.data.name));
   } catch (e) {
     routerFailure(res, 'POST /projects', e);
+  }
+});
+
+app.get('/agents/status', async (_req, res) => {
+  if (!routerEnabled()) return res.status(503).json({ error: 'agent router is not configured' });
+  try {
+    res.json({ agents: await listAgentStatuses() });
+  } catch (e) {
+    routerFailure(res, 'GET /agents/status', e);
   }
 });
 

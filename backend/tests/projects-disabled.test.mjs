@@ -41,4 +41,5 @@ test('without router settings the project routes say so with 503', async () => {
     body: JSON.stringify({ cwd: '/x', name: 'x' }),
   });
   assert.equal(add.status, 503);
+  assert.equal((await fetch(`${base}/agents/status`)).status, 503);
 });
