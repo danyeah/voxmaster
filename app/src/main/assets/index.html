@@ -494,7 +494,7 @@
 
 <script>
 // ─── Native bridge (Android WebView). All state changes come from Kotlin. ───
-const native = window.VoxNative || { toggleRecord(){}, setAutoTranscribe(){}, updateNote(){}, deleteNote(){}, executeAction(){}, dismissAction(){}, openProjects(){}, saveAliases(){}, openAddProject(){}, addProject(){} };
+const native = window.VoxNative || { toggleRecord(){}, setAutoTranscribe(){}, updateNote(){}, deleteNote(){}, executeAction(){}, dismissAction(){}, openProjects(){}, saveAliases(){}, openAddProject(){}, addProject(){}, refreshAgentStatus(){} };
 
 // VU meter
 const VU_COUNT = 32;
@@ -616,9 +616,37 @@ function fmtActionDate(iso) {
   const days = ['SUN','MON','TUE','WED','THU','FRI','SAT'];
   return `${days[d.getDay()]} ${String(d.getDate()).padStart(2,'0')}/${String(d.getMonth()+1).padStart(2,'0')} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
 }
+// herdr-core state of the agents the router launched, keyed by task name; filled by uiAgentStatus.
+let agentStatus = {};
+const AGENT_LED = {
+  working: { led: 'amber busy', label: 'WORKING', color: '#ffc23a' },
+  idle:    { led: 'amber on',   label: 'WAITING', color: '#ffc23a' },
+  done:    { led: 'green on',   label: 'DONE',    color: '#3fdf6a' },
+  closed:  { led: '',           label: 'CLOSED',  color: '#9a9ea3' },
+};
+function agentLed(agent) {
+  const s = agent && agentStatus[agent.name];
+  if (!s) return '';
+  const look = AGENT_LED[s.state === 'finished' ? 'closed' : s.status];
+  if (!look) return '';
+  return ` · <span style="color:${look.color}; white-space:nowrap"><span class="led ${look.led}" style="display:inline-block; width:7px; height:7px; vertical-align:middle; margin-right:4px"></span>${look.label}</span>`;
+}
+function uiAgentStatus(map) {
+  agentStatus = map || {};
+  const processing = document.getElementById('processing-card');
+  renderNotes();
+  if (processing) document.getElementById('notes-list').prepend(processing);
+  if (editing && editing.agent) renderAgentLine(editing);
+}
+function renderAgentLine(n) {
+  const agentLine = document.getElementById('ed-agent');
+  const show = n.action && n.action.type === 'launch_agent' && n.agent;
+  agentLine.innerHTML = show ? `▶ HC · ${esc(n.agent.name)} (${esc(n.agent.terminal)})${agentLed(n.agent)}` : '';
+  agentLine.style.display = show ? '' : 'none';
+}
 function actionBadge(a, agent) {
   // Once launched, the herdr-core task name (it starts with the project id) replaces the project.
-  if (a.type === 'launch_agent') return `🤖 ${esc(agent ? agent.name : a.project)}`;
+  if (a.type === 'launch_agent') return `🤖 ${esc(agent ? agent.name : a.project)}${agentLed(agent)}`;
   return `${a.type === 'create_event' ? '📅' : '⏰'} ${esc(fmtActionDate(a.start))}`;
 }
 function noteHTML(n) {
@@ -685,9 +713,8 @@ function openEditor(n) {
       ? `🤖 AGENT · ${n.action.project}\n${n.action.task}`
       : `${icon} · ${n.action.title}\n${fmtActionDate(n.action.start)}${n.action.end ? ' → ' + fmtActionDate(n.action.end) : ''}`;
     info.classList.toggle('executed', n.actionStatus === 'executed');
-    const agentLine = document.getElementById('ed-agent');
-    agentLine.textContent = isAgent && n.agent ? `▶ HC · ${n.agent.name} (${n.agent.terminal})` : '';
-    agentLine.style.display = agentLine.textContent ? '' : 'none';
+    renderAgentLine(n);
+    if (isAgent && n.agent) native.refreshAgentStatus();
     document.getElementById('ed-action-warn').style.display =
       !isAgent && new Date(n.action.start) < new Date() ? 'block' : 'none';
     document.getElementById('ed-action-exec').style.display =

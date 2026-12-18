@@ -72,6 +72,11 @@ class RemoteEngine {
     }
 
     /** Work projects known to agent-router (id, name, aliases), relayed by the backend. */
+    /** `{ name: { state, status } }` for the agents the router launched. */
+    fun fetchAgentStatuses(): Result<JSONObject> = runCatching {
+        JSONObject(httpGet("$API_BASE/agents/status", ROUTER_TIMEOUT_MS)).getJSONObject("agents")
+    }
+
     fun fetchProjects(): Result<JSONArray> = runCatching {
         JSONArray(httpGet("$API_BASE/projects", ROUTER_TIMEOUT_MS))
     }

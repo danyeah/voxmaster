@@ -203,6 +203,9 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun refreshAgentStatus() = pushAgentStatus()
+
+        @JavascriptInterface
         fun saveAliases(id: String, json: String) {
             lifecycleScope.launch {
                 js("uiBusy(true)")
@@ -324,11 +327,20 @@ class MainActivity : AppCompatActivity() {
                         notesCache[n.getString("id")] = n
                     }
                     js("uiNotes($it)")
+                    if (notesCache.values.any { n -> n.optJSONObject("agent") != null }) pushAgentStatus()
                 },
                 onFailure = { toast("⚠ Notes: ${it.message}") }
             )
             withContext(Dispatchers.IO) { engine.fetchTopics() }
                 .onSuccess { js("uiTopics($it)") }
+        }
+    }
+
+    /** Best effort: when the router is off or unreachable the notes just keep the task name, without a state LED. */
+    private fun pushAgentStatus() {
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) { engine.fetchAgentStatuses() }
+                .onSuccess { js("uiAgentStatus($it)") }
         }
     }
 
