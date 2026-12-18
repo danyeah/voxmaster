@@ -43,6 +43,10 @@ const app = createApp({
       state.launched.set(key, result);
       return { result, created: true };
     },
+    statuses: async () => {
+      if (state.launchFails) throw new Error('herdr-core failed: server not running');
+      return { 'enercoin-abc123': { state: 'live', status: 'done' } };
+    },
   },
 });
 
@@ -238,5 +242,21 @@ test('POST /projects maps registry errors to 400, 409 and 500', async () => {
     assert.equal((await send('POST', '/projects', { cwd: '/srv/Scaling/Fresh', name: 'Fresh' })).status, 500);
   } finally {
     state.registryBroken = false;
+  }
+});
+
+test('agents/status needs the token and relays the launcher statuses', async () => {
+  assert.equal((await fetch(`${base}/agents/status`)).status, 401);
+  const auth = { headers: { Authorization: `Bearer ${TOKEN}` } };
+  const ok = await fetch(`${base}/agents/status`, auth);
+  assert.equal(ok.status, 200);
+  assert.deepEqual(await ok.json(), { agents: { 'enercoin-abc123': { state: 'live', status: 'done' } } });
+  state.launchFails = true;
+  try {
+    const bad = await fetch(`${base}/agents/status`, auth);
+    assert.equal(bad.status, 502);
+    assert.match((await bad.json()).error, /server not running/);
+  } finally {
+    state.launchFails = false;
   }
 });

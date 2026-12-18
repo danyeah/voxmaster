@@ -10,6 +10,14 @@ export interface LaunchResult {
   project: string;
 }
 
+const AGENT_STATUSES = ['working', 'idle', 'done'] as const;
+
+/** `status` is what herdr-core detects of the agent inside a live terminal; null when it detects none. */
+export interface AgentStatus {
+  state: 'live' | 'finished';
+  status: (typeof AGENT_STATUSES)[number] | null;
+}
+
 /** Runs herdr-core with an argument array and resolves with its stdout. */
 export type HcRunner = (args: string[]) => Promise<string>;
 
@@ -90,6 +98,28 @@ export class Launcher {
     // a duplicate agent.
     this.writeState(state);
     return { result, created: true };
+  }
+
+  /** Live state of the terminals this router launched, keyed by terminal name. Other terminals never leave. */
+  async statuses(): Promise<Record<string, AgentStatus>> {
+    const names = new Set([...this.readState().values()].map((r) => r.name));
+    if (names.size === 0) return {};
+    const stdout = await this.opts.run(['ls', '--all', '--json']);
+    let terminals: unknown;
+    try {
+      terminals = (JSON.parse(stdout) as { terminals?: unknown }).terminals;
+    } catch {
+      throw new Error(`unexpected hc output: ${stdout.slice(0, 200)}`);
+    }
+    if (!Array.isArray(terminals)) throw new Error(`unexpected hc output: ${stdout.slice(0, 200)}`);
+    const out: Record<string, AgentStatus> = {};
+    for (const t of terminals as Array<Record<string, unknown>>) {
+      if (!t || typeof t.name !== 'string' || !names.has(t.name)) continue;
+      if (t.state !== 'live' && t.state !== 'finished') continue;
+      const status = AGENT_STATUSES.find((s) => s === t.status) ?? null;
+      out[t.name] = { state: t.state, status: t.state === 'live' ? status : null };
+    }
+    return out;
   }
 
   /** Fails closed: a corrupt state file is never reset, overwritten or bypassed by spawning. */

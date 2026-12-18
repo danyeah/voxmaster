@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import express from 'express';
 import { z } from 'zod';
-import { LaunchResult } from './launch.js';
+import { AgentStatus, LaunchResult } from './launch.js';
 import {
   Candidate,
   ConflictError,
@@ -26,6 +26,7 @@ export interface Deps {
   addProject: (cwd: string, name: string) => PublicProject;
   launcher: {
     launch(project: Project, task: string, key: string): Promise<{ result: LaunchResult; created: boolean }>;
+    statuses(): Promise<Record<string, AgentStatus>>;
   };
 }
 
@@ -101,6 +102,15 @@ export function createApp(deps: Deps): express.Express {
       res.status(created ? 201 : 200).json(result);
     } catch (e) {
       console.error('[launch] failed:', e);
+      res.status(502).json({ error: e instanceof Error ? e.message : String(e) });
+    }
+  });
+
+  app.get('/agents/status', async (_req, res) => {
+    try {
+      res.json({ agents: await deps.launcher.statuses() });
+    } catch (e) {
+      console.error('[agents] status failed:', e);
       res.status(502).json({ error: e instanceof Error ? e.message : String(e) });
     }
   });

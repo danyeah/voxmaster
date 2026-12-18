@@ -120,3 +120,53 @@ for (const [label, content] of [['truncated JSON', '{ not json'], ['null', 'null
     assert.equal(readFileSync(file, 'utf8'), content);
   });
 }
+
+const lsOutput = JSON.stringify({
+  hidden_finished: 0,
+  terminals: [
+    { address: 't1', agent: 'claude-code', name: 'enercoin-aaaaaa', state: 'live', status: 'working', turn: 3 },
+    { address: 't2', agent: 'claude-code', name: 'enercoin-bbbbbb', state: 'live', status: 'done', turn: 4 },
+    { address: 't3', agent: 'zsh', name: 'enercoin-cccccc', state: 'finished', exit_code: 1, reason: 'killed' },
+    { address: 't4', agent: 'claude-code', name: 'private-work', state: 'live', status: 'idle' },
+    { address: 't5', agent: 'zsh', state: 'live' },
+  ],
+});
+
+function seededLauncher(run) {
+  const file = stateFile();
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify({
+    k1: { terminal: 't1', name: 'enercoin-aaaaaa', project: 'enercoin' },
+    k2: { terminal: 't2', name: 'enercoin-bbbbbb', project: 'enercoin' },
+    k3: { terminal: 't3', name: 'enercoin-cccccc', project: 'enercoin' },
+    k4: { terminal: 't9', name: 'enercoin-dddddd', project: 'enercoin' },
+  }));
+  return new Launcher({ stateFile: file, agentBin: '/bin/claude', run });
+}
+
+test('statuses lists only terminals this router launched, with one hc call', async () => {
+  const calls = [];
+  const launcher = seededLauncher(async (args) => { calls.push(args); return lsOutput; });
+  assert.deepEqual(await launcher.statuses(), {
+    'enercoin-aaaaaa': { state: 'live', status: 'working' },
+    'enercoin-bbbbbb': { state: 'live', status: 'done' },
+    'enercoin-cccccc': { state: 'finished', status: null },
+  });
+  assert.deepEqual(calls, [['ls', '--all', '--json']]);
+});
+
+test('statuses without any launch does not call hc', async () => {
+  const calls = [];
+  const launcher = new Launcher({ stateFile: stateFile(), agentBin: '/bin/claude', run: async (a) => { calls.push(a); return lsOutput; } });
+  assert.deepEqual(await launcher.statuses(), {});
+  assert.equal(calls.length, 0);
+});
+
+test('statuses ignores unknown status values and rejects unexpected hc output', async () => {
+  const odd = JSON.stringify({ terminals: [{ name: 'enercoin-aaaaaa', state: 'live', status: { app: 'x' } }, { name: 'enercoin-bbbbbb', state: 42 }] });
+  assert.deepEqual(await seededLauncher(async () => odd).statuses(), {
+    'enercoin-aaaaaa': { state: 'live', status: null },
+  });
+  await assert.rejects(seededLauncher(async () => 'nope').statuses(), /unexpected hc output/);
+  await assert.rejects(seededLauncher(async () => '{}').statuses(), /unexpected hc output/);
+});
