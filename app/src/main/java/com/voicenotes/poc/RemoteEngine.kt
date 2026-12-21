@@ -53,6 +53,19 @@ class RemoteEngine {
         }
     }
 
+    /** A typed note: same analysis and routing as a recording, without whisper. */
+    fun uploadText(text: String): Result<JSONObject> = runCatching {
+        val conn = open("$API_BASE/notes/text", "POST", PROCESS_TIMEOUT_MS).apply {
+            setRequestProperty("Content-Type", "application/json")
+        }
+        try {
+            conn.outputStream.use { it.write(JSONObject().put("text", text).toString().toByteArray()) }
+            JSONObject(readBody(conn))
+        } finally {
+            conn.disconnect()
+        }
+    }
+
     /** Fetches the notes list, newest first, already shaped for the UI. */
     fun fetchNotes(): Result<JSONArray> = runCatching {
         JSONArray(httpGet("$API_BASE/notes"))

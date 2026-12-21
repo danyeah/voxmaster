@@ -206,6 +206,25 @@ class MainActivity : AppCompatActivity() {
         fun refreshAgentStatus() = pushAgentStatus()
 
         @JavascriptInterface
+        fun sendText(text: String) {
+            lifecycleScope.launch {
+                js("uiProcessing(true)")
+                val result = withContext(Dispatchers.IO) { engine.uploadText(text) }
+                result.fold(
+                    onSuccess = { note ->
+                        js("uiTextSent()")
+                        pushNotes()
+                        toast("✅ ${note.optString("intent")} → @${note.optString("topic")}")
+                    },
+                    onFailure = {
+                        js("uiProcessing(false)")
+                        toast("❌ ${apiMessage(it)}")
+                    }
+                )
+            }
+        }
+
+        @JavascriptInterface
         fun saveAliases(id: String, json: String) {
             lifecycleScope.launch {
                 js("uiBusy(true)")

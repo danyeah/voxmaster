@@ -393,6 +393,10 @@
           <button class="toggle on" id="tog-ai"><div class="nub"></div></button>
           <span class="toggle-label">Auto-transcribe</span>
         </div>
+        <div class="toggle-stack">
+          <button class="toggle" id="tog-type" aria-label="Type a note"><span style="font-family:'JetBrains Mono',monospace; font-size:11px; font-weight:700; letter-spacing:1px; color:#e5e8ec; text-shadow:0 1px 1px rgba(0,0,0,0.6)">Aa</span></button>
+          <span class="toggle-label">Type</span>
+        </div>
       </div>
     </div>
 
@@ -456,6 +460,23 @@
   </div>
 </div>
 
+<!-- Typed note: same pipeline as a recording, without whisper. -->
+<div class="editor-overlay" id="type-overlay">
+  <div class="editor brushed-dark">
+    <div class="steel-plate">
+      <span class="title">Type a Note</span>
+      <span class="count" id="tp-close" style="cursor:pointer">✕</span>
+    </div>
+    <label class="ed-label">Text · analyzed like a recording</label>
+    <textarea id="tp-text" maxlength="4000" placeholder="write the note…"></textarea>
+    <div class="ed-empty" id="tp-count" style="margin-top:6px; text-align:right">0 / 4000</div>
+    <div class="ed-actions">
+      <button class="ed-btn" id="tp-cancel" style="margin-right:auto">CANCEL</button>
+      <button class="ed-btn primary" id="tp-send">SEND</button>
+    </div>
+  </div>
+</div>
+
 <!-- Project aliases: how Whisper may spell each work project. id, name and folder stay server-side. -->
 <div class="editor-overlay" id="proj-overlay">
   <div class="editor brushed-dark">
@@ -494,7 +515,7 @@
 
 <script>
 // ─── Native bridge (Android WebView). All state changes come from Kotlin. ───
-const native = window.VoxNative || { toggleRecord(){}, setAutoTranscribe(){}, updateNote(){}, deleteNote(){}, executeAction(){}, dismissAction(){}, openProjects(){}, saveAliases(){}, openAddProject(){}, addProject(){}, refreshAgentStatus(){} };
+const native = window.VoxNative || { toggleRecord(){}, setAutoTranscribe(){}, updateNote(){}, deleteNote(){}, executeAction(){}, dismissAction(){}, openProjects(){}, saveAliases(){}, openAddProject(){}, addProject(){}, refreshAgentStatus(){}, sendText(){} };
 
 // VU meter
 const VU_COUNT = 32;
@@ -563,6 +584,25 @@ document.getElementById('tog-ai').addEventListener('click', e => {
   native.setAutoTranscribe(on);
   updateAiLed();
 });
+
+// ─── Typed note ───
+// The draft stays in the box until the server accepted it, so a failed send loses nothing.
+const typeOverlay = document.getElementById('type-overlay');
+const tpText = document.getElementById('tp-text');
+function tpCount() { document.getElementById('tp-count').textContent = `${tpText.value.length} / 4000`; }
+function openType() { typeOverlay.classList.add('on'); tpCount(); tpText.focus(); }
+function closeType() { typeOverlay.classList.remove('on'); }
+document.getElementById('tog-type').addEventListener('click', openType);
+document.getElementById('tp-close').addEventListener('click', closeType);
+document.getElementById('tp-cancel').addEventListener('click', closeType);
+tpText.addEventListener('input', tpCount);
+document.getElementById('tp-send').addEventListener('click', () => {
+  const text = tpText.value.trim();
+  if (!text) { tpText.focus(); return; }
+  closeType();
+  native.sendText(text);
+});
+function uiTextSent() { tpText.value = ''; tpCount(); }
 
 // ─── Functions called FROM Kotlin ───
 let serverReady = false;
