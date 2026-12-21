@@ -63,7 +63,19 @@ export async function processNote(
 ): Promise<NoteRow> {
   const transcript = await transcribe(wav, 'note.wav');
   if (!transcript) throw new Error('Empty transcript from whisper');
+  return storeNote(transcript, { wav, durationSec }, deviceId);
+}
 
+/** A typed note: the same analysis, routing and storage as a recording, with no audio. */
+export async function processTextNote(text: string, deviceId: string | null): Promise<NoteRow> {
+  return storeNote(text, null, deviceId);
+}
+
+async function storeNote(
+  transcript: string,
+  audio: { wav: Buffer; durationSec: number } | null,
+  deviceId: string | null
+): Promise<NoteRow> {
   const existingTopics = (
     db.prepare(`SELECT name FROM topics WHERE id != ?`).all(INBOX_TOPIC_ID) as { name: string }[]
   ).map((t) => t.name);
@@ -75,8 +87,8 @@ export async function processNote(
   const [noteEmbedding] = await embed([`${analysis.summary}\n${transcript}`]);
 
   const id = randomUUID();
-  const audioPath = join('audio', `${id}.wav`);
-  writeFileSync(join(config.DATA_DIR, audioPath), wav);
+  const audioPath = audio ? join('audio', `${id}.wav`) : null;
+  if (audio && audioPath) writeFileSync(join(config.DATA_DIR, audioPath), audio.wav);
 
   db.prepare(
     `INSERT INTO notes (id, duration_sec, transcript, summary, intent, topic_id,
@@ -84,7 +96,7 @@ export async function processNote(
                         action, action_status, action_revision)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
-    id, durationSec, transcript, analysis.summary, analysis.intent, topicId,
+    id, audio?.durationSec ?? 0, transcript, analysis.summary, analysis.intent, topicId,
     needsReview ? 1 : 0, JSON.stringify(analysis.tags), JSON.stringify(noteEmbedding),
     audioPath, deviceId,
     action ? JSON.stringify(action) : null,

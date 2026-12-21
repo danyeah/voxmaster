@@ -7,7 +7,7 @@ import { config } from './config.js';
 import { db, INBOX_TOPIC_ID, NoteRow, TopicRow } from './db.js';
 import { embed, reanalyzeText } from './clients.js';
 import { nextActionStatus, sanitizeAction } from './actions.js';
-import { cosine, processNote } from './pipeline.js';
+import { cosine, processNote, processTextNote } from './pipeline.js';
 import { deliverTask, queueTaskDelivery, taskDeliveryView } from './taskDelivery.js';
 import { z } from 'zod';
 import {
@@ -45,7 +45,10 @@ function toApiNote(row: NoteRow, num: number): object {
     num: String(num).padStart(3, '0'),
     title: row.summary || 'Untitled recording',
     date: `${DAYS[d.getDay()]} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`,
-    duration: `${String(Math.floor(row.duration_sec / 60)).padStart(2, '0')}:${String(row.duration_sec % 60).padStart(2, '0')}`,
+    // A typed note has no audio and no length.
+    duration: row.audio_path
+      ? `${String(Math.floor(row.duration_sec / 60)).padStart(2, '0')}:${String(row.duration_sec % 60).padStart(2, '0')}`
+      : 'TXT',
     text: row.transcript,
     tags: JSON.parse(row.tags),
     topic: topic?.name ?? 'inbox',
@@ -100,6 +103,20 @@ app.post('/notes', upload.single('file'), async (req, res) => {
     res.json(listNotes([note])[0]);
   } catch (e) {
     console.error('[POST /notes]', e);
+    res.status(500).json({ error: String(e) });
+  }
+});
+
+// strict: only the text; the router and the analysis see it exactly like a transcript.
+const TextNoteBody = z.object({ text: z.string().trim().min(1).max(4000) }).strict();
+
+app.post('/notes/text', async (req, res) => {
+  const body = TextNoteBody.safeParse(req.body);
+  if (!body.success) return res.status(400).json({ error: 'body must be { text: 1-4000 characters }' });
+  try {
+    res.json(listNotes([await processTextNote(body.data.text, null)])[0]);
+  } catch (e) {
+    console.error('[POST /notes/text]', e);
     res.status(500).json({ error: String(e) });
   }
 });
