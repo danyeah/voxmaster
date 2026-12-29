@@ -767,6 +767,14 @@ function openEditor(n) {
   renderChips(); renderTopicSug();
   editorOverlay.classList.add('on');
 }
+// From a notification tap: show that note's editor above anything else that is open.
+function openNoteById(id) {
+  const n = notes.find(x => x.id === id);
+  if (!n) return;
+  typeOverlay.classList.remove('on');
+  closeProjects();
+  openEditor(n);
+}
 function closeEditor() { editorOverlay.classList.remove('on'); editing = null; }
 
 document.getElementById('ed-action-exec').addEventListener('click', () => {

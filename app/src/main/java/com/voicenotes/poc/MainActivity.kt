@@ -2,6 +2,7 @@ package com.voicenotes.poc
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.webkit.JavascriptInterface
@@ -23,7 +24,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 
-class MainActivity : AppCompatActivity() {
+class MainActivity : AppCompatActivity(), UploadService.Listener {
 
     private lateinit var binding: ActivityMainBinding
     private lateinit var recorder: AudioRecorder
@@ -35,7 +36,8 @@ class MainActivity : AppCompatActivity() {
     private var currentPcmFile: File? = null
     private var recordStartMs = 0L
     private var levelJob: Job? = null
-    private var processingJob: Job? = null
+    /** A note to open once the list is loaded (tap on an action or reminder notification). */
+    private var openOnLoad: String? = null
     private val notesCache = mutableMapOf<String, org.json.JSONObject>()
 
     private val requestPermissions = registerForActivityResult(
@@ -52,6 +54,8 @@ class MainActivity : AppCompatActivity() {
         recorder = AudioRecorder(this)
         engine = RemoteEngine()
 
+        Notifications.ensureChannels(this)
+        openOnLoad = intent.getStringExtra(Notifications.EXTRA_NOTE_ID)
         setupWebView()
 
         val wanted = mutableListOf(
@@ -67,12 +71,51 @@ class MainActivity : AppCompatActivity() {
         ReminderStore.rescheduleAll(this)
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        intent.getStringExtra(Notifications.EXTRA_NOTE_ID)?.let {
+            openOnLoad = it
+            pushNotes()
+        }
+    }
+
+    private var pageLoaded = false
+
+    override fun onStart() {
+        super.onStart()
+        UploadService.listener = this
+        // Notes that finished while the app was in the background.
+        if (pageLoaded) pushNotes()
+    }
+
+    override fun onStop() {
+        UploadService.listener = null
+        super.onStop()
+    }
+
+    /** The app is on screen: refresh, a short buzz for a proposed action, and the usual toasts. */
+    override fun onUploadDone(kind: String, result: Result<JSONObject>) {
+        result.fold(
+            onSuccess = { note ->
+                if (kind == UploadService.KIND_TEXT) js("uiTextSent()")
+                pushNotes()
+                if (Notifications.hasProposedAction(note)) Notifications.buzz(this)
+                toast("✅ ${note.optString("intent")} → @${note.optString("topic")}")
+            },
+            onFailure = {
+                if (UploadService.pending == 0) js("uiProcessing(false)")
+                toast("❌ ${apiMessage(it)}")
+            }
+        )
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private fun setupWebView() {
         binding.webView.settings.javaScriptEnabled = true
         binding.webView.addJavascriptInterface(NativeBridge(), "VoxNative")
         binding.webView.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
+                pageLoaded = true
                 pushNotes()
                 checkServers()
             }
@@ -207,20 +250,9 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun sendText(text: String) {
-            lifecycleScope.launch {
+            runOnUiThread {
                 js("uiProcessing(true)")
-                val result = withContext(Dispatchers.IO) { engine.uploadText(text) }
-                result.fold(
-                    onSuccess = { note ->
-                        js("uiTextSent()")
-                        pushNotes()
-                        toast("✅ ${note.optString("intent")} → @${note.optString("topic")}")
-                    },
-                    onFailure = {
-                        js("uiProcessing(false)")
-                        toast("❌ ${apiMessage(it)}")
-                    }
-                )
+                UploadService.sendText(this@MainActivity, text)
             }
         }
 
@@ -314,24 +346,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         js("uiProcessing(true)")
-        processingJob = lifecycleScope.launch {
-            val wavFile = withContext(Dispatchers.IO) { recorder.pcmToWav(pcm) }
-            val result = withContext(Dispatchers.IO) {
-                engine.uploadNote(wavFile, durationSec, android.os.Build.MODEL)
-            }
-            wavFile.delete()
-
-            result.fold(
-                onSuccess = { note ->
-                    pushNotes()
-                    toast("✅ ${note.optString("intent")} → @${note.optString("topic")}")
-                },
-                onFailure = {
-                    js("uiProcessing(false)")
-                    toast("❌ ${it.message}")
-                }
-            )
-        }
+        UploadService.sendAudio(this, pcm, durationSec)
     }
 
     /** Notes live server-side now — fetch notes + topics and hand them to the UI. */
@@ -346,6 +361,12 @@ class MainActivity : AppCompatActivity() {
                         notesCache[n.getString("id")] = n
                     }
                     js("uiNotes($it)")
+                    // uiNotes clears the processing card; uploads may still be running.
+                    if (UploadService.pending > 0) js("uiProcessing(true)")
+                    openOnLoad?.let { id ->
+                        openOnLoad = null
+                        js("openNoteById(${JSONObject.quote(id)})")
+                    }
                     if (notesCache.values.any { n -> n.optJSONObject("agent") != null }) pushAgentStatus()
                 },
                 onFailure = { toast("⚠ Notes: ${it.message}") }
