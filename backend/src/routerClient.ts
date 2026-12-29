@@ -108,7 +108,7 @@ export async function setProjectAliases(id: string, aliases: string[]): Promise<
 
 const AgentStatusSchema = z.object({
   state: z.enum(['live', 'finished']),
-  status: z.enum(['working', 'idle', 'done']).nullable(),
+  status: z.enum(['working', 'idle', 'done', 'blocked', 'error']).nullable(),
 });
 export type AgentStatus = z.infer<typeof AgentStatusSchema>;
 

@@ -22,7 +22,7 @@ const router = createServer((req, res) => {
       return send(200, { projects: [{ id: 'enercoin', name: 'Enercoin', aliases: ['ener coin'] }] });
     }
     if (req.method === 'GET' && req.url === '/agents/status') {
-      return send(200, { agents: { 'enercoin-abc123': { state: 'live', status: 'done' }, 'enercoin-def456': { state: 'finished', status: null } } });
+      return send(200, { agents: { 'enercoin-abc123': { state: 'live', status: 'done' }, 'enercoin-def456': { state: 'finished', status: null }, 'enercoin-0a0b0c': { state: 'live', status: 'blocked' } } });
     }
     if (req.method === 'GET' && req.url === '/projects/candidates') {
       return send(200, { roots: ['Scaling'], candidates: [{ cwd: '/srv/Scaling/Fresh', root: 'Scaling', folder: 'Fresh' }] });
@@ -165,7 +165,7 @@ test('GET /agents/status relays the launched agents state', async () => {
   const res = await fetch(`${base}/agents/status`);
   assert.equal(res.status, 200);
   assert.deepEqual(await res.json(), {
-    agents: { 'enercoin-abc123': { state: 'live', status: 'done' }, 'enercoin-def456': { state: 'finished', status: null } },
+    agents: { 'enercoin-abc123': { state: 'live', status: 'done' }, 'enercoin-def456': { state: 'finished', status: null }, 'enercoin-0a0b0c': { state: 'live', status: 'blocked' } },
   });
   stub.mode = 'broken';
   try {

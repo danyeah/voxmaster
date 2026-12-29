@@ -44,6 +44,8 @@ for (const ddl of [
   `ALTER TABLE notes ADD COLUMN action_revision INTEGER NOT NULL DEFAULT 0`,
   // JSON {terminal, name, project, revision} of the herdr-core agent started from this note
   `ALTER TABLE notes ADD COLUMN agent_launch TEXT`,
+  // action_revision of the set_reminder already pushed through ntfy (a new revision is pushed again)
+  `ALTER TABLE notes ADD COLUMN reminder_pushed_revision INTEGER`,
 ]) {
   try { db.exec(ddl); } catch { /* column already exists */ }
 }
@@ -100,6 +102,7 @@ export interface NoteRow {
   action_status: string;
   action_revision: number;
   agent_launch: string | null;
+  reminder_pushed_revision: number | null;
 }
 
 export interface TaskDeliveryRow {

@@ -20,6 +20,10 @@ const Env = z.object({
   AGENT_ROUTER_URL: z.string().url().optional(),
   AGENT_ROUTER_TOKEN: z.string().min(16).optional(),
   AGENT_ROUTER_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60000).default(15000),
+  /** ntfy for push notifications (see push/ in the repo). All three set: due reminders are pushed; otherwise off. */
+  NTFY_URL: z.string().url().optional(),
+  NTFY_TOPIC: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional(),
+  NTFY_TOKEN: z.string().min(8).optional(),
 });
 
 export const config = Env.parse(process.env);
