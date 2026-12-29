@@ -170,3 +170,17 @@ test('statuses ignores unknown status values and rejects unexpected hc output', 
   await assert.rejects(seededLauncher(async () => 'nope').statuses(), /unexpected hc output/);
   await assert.rejects(seededLauncher(async () => '{}').statuses(), /unexpected hc output/);
 });
+
+test('statuses keeps blocked and error, and launches maps names back to their keys', async () => {
+  const out = JSON.stringify({ terminals: [
+    { name: 'enercoin-aaaaaa', state: 'live', status: 'blocked' },
+    { name: 'enercoin-bbbbbb', state: 'live', status: 'error' },
+  ] });
+  const launcher = seededLauncher(async () => out);
+  assert.deepEqual(await launcher.statuses(), {
+    'enercoin-aaaaaa': { state: 'live', status: 'blocked' },
+    'enercoin-bbbbbb': { state: 'live', status: 'error' },
+  });
+  assert.deepEqual(launcher.launches().get('enercoin-bbbbbb'), { key: 'k2', project: 'enercoin' });
+  assert.equal(launcher.launches().size, 4);
+});

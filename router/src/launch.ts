@@ -10,7 +10,8 @@ export interface LaunchResult {
   project: string;
 }
 
-const AGENT_STATUSES = ['working', 'idle', 'done'] as const;
+/** herdr-core's agent states; `blocked` means it is waiting for an answer or a permission. */
+const AGENT_STATUSES = ['working', 'idle', 'done', 'blocked', 'error'] as const;
 
 /** `status` is what herdr-core detects of the agent inside a live terminal; null when it detects none. */
 export interface AgentStatus {
@@ -98,6 +99,13 @@ export class Launcher {
     // a duplicate agent.
     this.writeState(state);
     return { result, created: true };
+  }
+
+  /** Terminal name → the launch key and project it came from. */
+  launches(): Map<string, { key: string; project: string }> {
+    const out = new Map<string, { key: string; project: string }>();
+    for (const [key, r] of this.readState()) out.set(r.name, { key, project: r.project });
+    return out;
   }
 
   /** Live state of the terminals this router launched, keyed by terminal name. Other terminals never leave. */

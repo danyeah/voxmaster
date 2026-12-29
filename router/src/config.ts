@@ -15,7 +15,12 @@ const Env = z.object({
     .default('')
     .transform((value) => value.split(',').map((root) => root.trim()).filter(Boolean))
     .refine((roots) => roots.every((root) => root.startsWith('/')), 'PROJECT_ROOTS entries must be absolute paths'),
-});
+  /** ntfy for push notifications. All three set: agents turning done or blocked are pushed; otherwise off. */
+  NTFY_URL: z.string().url().optional(),
+  NTFY_TOPIC: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional(),
+  NTFY_TOKEN: z.string().min(8).optional(),
+})
+  .refine((c) => [c.NTFY_URL, c.NTFY_TOPIC, c.NTFY_TOKEN].every(Boolean) || ![c.NTFY_URL, c.NTFY_TOPIC, c.NTFY_TOKEN].some(Boolean), 'NTFY_URL, NTFY_TOPIC and NTFY_TOKEN go together');
 
 export type Config = z.infer<typeof Env>;
 
