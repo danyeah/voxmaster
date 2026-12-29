@@ -660,8 +660,10 @@ function fmtActionDate(iso) {
 let agentStatus = {};
 const AGENT_LED = {
   working: { led: 'amber busy', label: 'WORKING', color: '#ffc23a' },
-  idle:    { led: 'amber on',   label: 'WAITING', color: '#ffc23a' },
+  blocked: { led: 'amber on',   label: 'WAITING', color: '#ffc23a' },
+  idle:    { led: '',           label: 'IDLE',    color: '#9a9ea3' },
   done:    { led: 'green on',   label: 'DONE',    color: '#3fdf6a' },
+  error:   { led: 'red on',     label: 'ERROR',   color: '#ff4030' },
   closed:  { led: '',           label: 'CLOSED',  color: '#9a9ea3' },
 };
 function agentLed(agent) {

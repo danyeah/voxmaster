@@ -55,7 +55,7 @@ class MainActivity : AppCompatActivity(), UploadService.Listener {
         engine = RemoteEngine()
 
         Notifications.ensureChannels(this)
-        openOnLoad = intent.getStringExtra(Notifications.EXTRA_NOTE_ID)
+        openOnLoad = noteToOpen(intent)
         setupWebView()
 
         val wanted = mutableListOf(
@@ -73,10 +73,18 @@ class MainActivity : AppCompatActivity(), UploadService.Listener {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        intent.getStringExtra(Notifications.EXTRA_NOTE_ID)?.let {
+        noteToOpen(intent)?.let {
             openOnLoad = it
             pushNotes()
         }
+    }
+
+    /** From a local notification (extra) or a push deep link `voxmaster://note/<id>`. */
+    private fun noteToOpen(intent: Intent): String? {
+        intent.getStringExtra(Notifications.EXTRA_NOTE_ID)?.let { return it }
+        val uri = intent.data ?: return null
+        if (uri.scheme != "voxmaster" || uri.host != "note") return null
+        return uri.pathSegments.singleOrNull()?.takeIf { NOTE_ID.matches(it) }
     }
 
     private var pageLoaded = false
@@ -382,6 +390,10 @@ class MainActivity : AppCompatActivity(), UploadService.Listener {
             withContext(Dispatchers.IO) { engine.fetchAgentStatuses() }
                 .onSuccess { js("uiAgentStatus($it)") }
         }
+    }
+
+    private companion object {
+        val NOTE_ID = Regex("^[0-9a-fA-F-]{1,64}$")
     }
 
     private fun toast(msg: String) {
