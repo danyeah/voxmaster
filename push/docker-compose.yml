@@ -1,0 +1,14 @@
+# Host network so ntfy binds the Tailscale address itself: if tailscale0 is not up yet at boot,
+# ntfy exits and the restart policy retries, instead of a port binding that never comes back.
+services:
+  ntfy:
+    image: binwiederhier/ntfy:v2.11.0
+    container_name: voxmaster-ntfy
+    command: serve
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      TZ: Europe/Rome
+    volumes:
+      - ./server.yml:/etc/ntfy/server.yml:ro
+      - ./data:/var/lib/ntfy
